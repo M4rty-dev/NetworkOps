@@ -56,9 +56,11 @@ export class Ospf {
     }
     this.origin(d, v); this.loop(d, v)
   }
-  private loop(d: Device, v: V) { const k = d.id + v; if (this.run.has(k)) return; this.run.add(k); const f = () => { if (!this.net.s.devs.includes(d) || !this.st(d, v)) { this.run.delete(k); return } if (d.on) this.tick(d, v); this.net.at(1000, f) }; this.net.at(100 + (parseInt(d.ifs[0].mac.slice(-3), 16) * 7) % 800, f) }
+  private loop(d: Device, v: V) { const k = d.id + v; if (this.run.has(k)) return; this.run.add(k); this.calc(d, v); const f = () => { if (!this.net.s.devs.includes(d) || !this.st(d, v)) { this.run.delete(k); return } if (d.on) this.tick(d, v); this.net.at(1000, f) }; this.net.at(100 + (parseInt(d.ifs[0].mac.slice(-3), 16) * 7) % 800, f) }
   private tick(d: Device, v: V) {
     const s = this.st(d, v)!, now = this.net.s.t; if (!s.rid) { this.one(d, v); return } const C = osIfs(this.net, d, v)
+    // zrušené LSA sa ešte minútu pamätá, aby ho starší záznam od suseda neoživil
+    if (s.db.some(l => l.x && now - l.t > 60_000)) s.db = s.db.filter(l => !l.x || now - l.t <= 60_000)
     for (const n of [...s.nb]) if (now - n.t > n.dead * 1000) this.kill(d, v, n, 'Dead timer expired')
     for (const c of C) {
       const x = s.ifs[c.i.name]; if (!x || c.passive || x.st === 'LOOP') continue
@@ -106,8 +108,8 @@ export class Ospf {
       const ack: [string, number][] = []; let ch = false
       for (const l of m.lsa!) {
         const k = key(l), o = s.db.find(y => key(y) === k); n.need = n.need.filter(y => y !== k); if (o && l.seq === o.seq) { n.un = n.un.filter(y => y !== k); ack.push([k, l.seq]); continue } if (o && l.seq < o.seq) { this.tx(d, v, i, { ...this.base(d, v, c, 'lsu'), lsa: [o] }, n.ip); continue }
-        ack.push([k, l.seq]); if (l.adv === s.rid) { const own = this.make(d, v).find(y => key(y) === k); const nl: Lsa = own ? { ...own, seq: l.seq + 1, t: now } : { ...l, x: true, seq: l.seq + 1, t: now }; s.db = [...s.db.filter(y => key(y) !== k), nl]; if (nl.x) s.db = s.db.filter(y => y !== nl); this.flood(d, v, [nl]); ch = true; continue }
-        const nl = { ...l, t: now }; s.db = s.db.filter(y => key(y) !== k); if (!l.x) s.db.push(nl); this.flood(d, v, [nl], i.name, n.rid); ch = true
+        ack.push([k, l.seq]); if (l.adv === s.rid) { const own = this.make(d, v).find(y => key(y) === k); const nl: Lsa = own ? { ...own, seq: l.seq + 1, t: now } : { ...l, x: true, seq: l.seq + 1, t: now }; s.db = [...s.db.filter(y => key(y) !== k), nl]; this.flood(d, v, [nl]); ch = true; continue }
+        const nl = { ...l, t: now }; s.db = [...s.db.filter(y => key(y) !== k), nl]; this.flood(d, v, [nl], i.name, n.rid); ch = true
       }
       if (ack.length) this.tx(d, v, i, { ...this.base(d, v, c, 'ack'), h: ack }, n.ip); if (n.st === 'LOADING' && !n.need.length) this.full(d, v, c, n); if (ch) this.calc(d, v)
     }
@@ -150,18 +152,18 @@ export class Ospf {
   private netId(d: Device, v: V, i: Iface, dr: number) { if (v === 2) return dr; const s = this.st(d, 3)!; if (dr === s.rid) return (dr ^ (d.ifs.indexOf(i) + 1) * 65537) >>> 0; const n = s.nb.find(n => n.ifn === i.name && n.rid === dr), p = this.net.s.devs.find(x => x.ospf?.v3?.rid === dr && x.ifs.some(y => y.ip6.some(a => a.a === n?.ip))), j = p?.ifs.findIndex(y => y.ip6.some(a => a.a === n?.ip)) ?? 0; return (dr ^ (j + 1) * 65537) >>> 0 }
   private origin(d: Device, v: V) {
     const s = this.st(d, v); if (!s?.rid) return; const W = this.make(d, v), mine = s.db.filter(l => l.adv === s.rid), body = (l: Lsa) => JSON.stringify({ ...l, seq: 0, t: 0 }), out: Lsa[] = []
-    for (const w of W) { const o = mine.find(l => key(l) === key(w)); if (o && body(o) === body(w)) continue; const n = { ...w, seq: (o?.seq ?? 0x80000000) + 1 }; s.db = [...s.db.filter(l => l !== o), n]; out.push(n) }
-    for (const o of mine) if (!W.some(w => key(w) === key(o))) { s.db = s.db.filter(l => l !== o); out.push({ ...o, x: true, seq: o.seq + 1 }) } if (out.length) { this.flood(d, v, out); this.calc(d, v) }
+    for (const w of W) { const o = mine.find(l => key(l) === key(w)); if (o && !o.x && body(o) === body(w)) continue; const n = { ...w, seq: (o?.seq ?? 0x80000000) + 1 }; s.db = [...s.db.filter(l => l !== o), n]; out.push(n) }
+    for (const o of mine) if (!o.x && !W.some(w => key(w) === key(o))) { const x: Lsa = { ...o, x: true, seq: o.seq + 1, t: this.net.s.t }; s.db = [...s.db.filter(l => l !== o), x]; out.push(x) } if (out.length) { this.flood(d, v, out); this.calc(d, v) }
   }
   private flood(d: Device, v: V, L: Lsa[], from?: string, rid?: number) {
-    const s = this.st(d, v)!; for (const c of osIfs(this.net, d, v)) { const x = s.ifs[c.i.name]; if (!x || c.passive) continue; if (c.i.name === from && x.st !== 'DR') continue; const N = s.nb.filter(n => n.ifn === c.i.name && ['EXCHANGE', 'LOADING', 'FULL'].includes(n.st) && !(c.i.name === from && n.rid === rid)); if (!N.length) continue; for (const n of N) { n.un = [...new Set([...n.un, ...L.filter(l => !l.x).map(key)])]; n.rt = this.net.s.t } this.tx(d, v, c.i, { ...this.base(d, v, c, 'lsu'), lsa: L }, undefined, x.st === 'DROTHER') }
+    const s = this.st(d, v)!; for (const c of osIfs(this.net, d, v)) { const x = s.ifs[c.i.name]; if (!x || c.passive) continue; if (c.i.name === from && x.st !== 'DR') continue; const N = s.nb.filter(n => n.ifn === c.i.name && ['EXCHANGE', 'LOADING', 'FULL'].includes(n.st) && !(c.i.name === from && n.rid === rid)); if (!N.length) continue; for (const n of N) { n.un = [...new Set([...n.un, ...L.map(key)])]; n.rt = this.net.s.t } this.tx(d, v, c.i, { ...this.base(d, v, c, 'lsu'), lsa: L }, undefined, x.st === 'DROTHER') }
   }
 
   // ---- výpočet ciest ----
   private calc(d: Device, v: V) { const k = d.id + v; if (this.spf.has(k)) return; this.spf.add(k); this.net.at(50, () => { this.spf.delete(k); const s = this.st(d, v); if (!s || !this.net.s.devs.includes(d)) return; const old = new Map(s.rt.map(r => [`${r.n}/${r.p}/${r.cost}/${JSON.stringify(r.nh)}`, r.t])), R = this.tree(d, v); s.rt = R.map(r => ({ ...r, t: old.get(`${r.n}/${r.p}/${r.cost}/${JSON.stringify(r.nh)}`) ?? this.net.s.t })); this.net.touched() }) }
   /** Dijkstrov algoritmus nad databázou. Spojenie platí, iba keď ho uvádzajú obe strany. */
   private tree(d: Device, v: V): OsRt[] {
-    const s = this.st(d, v)!, R = new Map<number, Lsa>(), N = new Map<number, Lsa>(); for (const l of s.db) if (l.k === 'R') R.set(l.adv, l); else if (l.k === 'N') N.set(l.id, l); const C = osIfs(this.net, d, v)
+    const s = this.st(d, v)!, R = new Map<number, Lsa>(), N = new Map<number, Lsa>(); for (const l of s.db) if (l.x) continue; else if (l.k === 'R') R.set(l.adv, l); else if (l.k === 'N') N.set(l.id, l); const C = osIfs(this.net, d, v)
     type H = { ifn: string; via?: Addr }; const D = new Map<string, { c: number; nh: H[]; done: boolean }>(), uniq = (L: H[]) => L.filter((x, k) => L.findIndex(y => y.ifn === x.ifn && y.via === x.via) === k), root = 'R' + s.rid; D.set(root, { c: 0, nh: [], done: false })
     for (;;) {
       let k: string | null = null; for (const [q, x] of D) if (!x.done && (k === null || x.c < D.get(k)!.c || (x.c === D.get(k)!.c && q[0] === 'N' && k[0] === 'R'))) k = q; if (k === null) break; const x = D.get(k)!; x.done = true; const id = +k.slice(1)
@@ -171,6 +173,6 @@ export class Ospf {
     }
     const out: OsRt[] = [], add = (n: Addr, p: number, cost: number, nh: H[], from: number, ext?: true, fwd = 0) => { if (!nh.length) return; const o = out.find(r => r.n === n && r.p === p); if (!o) out.push({ n, p, cost, nh, t: 0, from, ...(ext ? { ext } : {}), ...(ext ? { fwd } : {}) } as OsRt); else if (!ext && !o.ext && cost < o.cost) { o.cost = cost; o.nh = nh; o.from = from } else if (!!ext === !!o.ext && cost === o.cost) { const f = (o as OsRt & { fwd?: number }).fwd ?? 0; if (ext && fwd < f) { o.nh = nh; (o as OsRt & { fwd?: number }).fwd = fwd; o.from = from } else if (!ext || fwd === f) o.nh = uniq([...o.nh, ...nh]) } else if (ext && o.ext && cost < o.cost) { o.cost = cost; o.nh = nh; o.from = from } }
     for (const [k, x] of D) if (k[0] === 'N') { const l = N.get(+k.slice(1))!; if (l.n !== undefined) add(l.n, l.p!, x.c, x.nh.filter(h => h.via !== undefined), l.adv) } else if (k !== root) for (const l of R.get(+k.slice(1))?.links ?? []) if (l.t === 's') add(l.n!, l.p!, x.c + l.m, x.nh, +k.slice(1))
-    for (const l of s.db) if (l.k === 'E' && l.adv !== s.rid) { const x = D.get('R' + l.adv); if (x && !(l.p === 0 && this.make(d, v).some(m => m.k === 'E' && m.p === 0))) add(l.n!, l.p!, l.m!, x.nh, l.adv, true, x.c) } return out
+    for (const l of s.db) if (!l.x && l.k === 'E' && l.adv !== s.rid) { const x = D.get('R' + l.adv); if (x && !(l.p === 0 && this.make(d, v).some(m => m.k === 'E' && m.p === 0))) add(l.n!, l.p!, l.m!, x.nh, l.adv, true, x.c) } return out
   }
 }

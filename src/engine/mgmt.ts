@@ -41,7 +41,7 @@ interface Load { got: number; first: number; last: number; jit: number; tr: numb
 /** Správa siete: NTP, Syslog, SNMP, TFTP a prijímanie záťaže z iperf3 -u. Všetko ide v paketoch, takže to môže zastaviť ACL aj výpadok linky. */
 export class Mgmt {
   private as = new Map<string, Map<number, Assoc>>(); private run = new Set<string>(); private cb = new Map<number, (m: SnmpMsg) => void>(); private tf = new Map<number, (m: TftpMsg) => void>(); private busy = false; readonly loads = new Map<number, Load>()
-  constructor(private net: Net) {}
+  constructor(private net: Net) { net.at(0, () => this.sync()) }
   servers(d: Device) { return d.misc.flatMap(x => { const m = /^ntp server (\S+)/.exec(x), a = m && parseIp(m[1]); return a ? [{ a, prefer: x.endsWith(' prefer') }] : [] }) }
   sync() { for (const d of this.net.s.devs) if (d.misc.some(x => x.startsWith('ntp '))) this.start(d); else if (d.clk?.st !== undefined) { d.clk = { off: d.clk.off } } }
   private start(d: Device) {
