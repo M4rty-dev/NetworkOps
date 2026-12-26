@@ -13,7 +13,7 @@
     "check": "npm run typecheck && npm test",
     "dev": "vite",
     "build": "vite build",
-    "build:single": "VITE_SINGLE=1 vite build",
+    "build:single": "vite build --mode single",
     "e2e": "playwright test",
     "desktop": "vite build && electron .",
     "dist": "vite build && electron-builder"

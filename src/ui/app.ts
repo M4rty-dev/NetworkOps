@@ -72,4 +72,4 @@ class App {
 }
 export const app = new App()
 export const useApp = () => { const [, f] = useReducer((x: number) => x + 1, 0); useEffect(() => app.subscribe(f), []); return app }
-if (import.meta.env.DEV || import.meta.env.VITE_TEST) (window as unknown as { app: App }).app = app
+if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') (window as unknown as { app: App }).app = app

@@ -8,7 +8,7 @@ import { CloseForm, Confirm, Docs, Explain, Inspector, LogPanel, TermView, Ticke
 import { clock, useSession, type Session } from './session'
 import { Topology } from './topology'
 
-const KEY = 'networkops-layout', single = !!import.meta.env.VITE_SINGLE
+const KEY = 'networkops-layout', single = import.meta.env.MODE === 'single'
 let api: DockviewApi | null = null
 const cfg = (s: Session) => s.kind + (s.ticket?.id ?? '')
 /** Otvorí terminál vedľa ostatných terminálov, alebo si pre ne vytvorí miesto pod topológiou. */
