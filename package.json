@@ -1,7 +1,7 @@
 {
   "name": "networkops",
   "productName": "NetworkOps",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "network troubleshooting simulator for ccna study",
   "author": "M4rty-dev",
   "private": true,

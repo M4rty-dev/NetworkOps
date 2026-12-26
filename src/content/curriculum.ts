@@ -84,7 +84,7 @@ const tp = (l: string): Topic[] => l.trim().split('\n').map(x => { const [id, ti
 export const EXAMS: { id: string; name: string; when: string; topics: Topic[] }[] = [
   { id: 'v2', name: 'CCNA 200-301 v2.0', when: 'skúša sa od 3. 2. 2027', topics: tp(`
 1.1|Poruchy rozhraní a káblov|part|metalické káble v simulácii, optika iba vo výklade|c1.4 c1.7|physical duplex
-1.2|Hypervízory, VM a kontajnery|sim|správa cez virsh a docker, vnútro VM sa nesimuluje|c3.13|virt
+1.2|Hypervízory, VM a kontajnery|sim|správa cez virsh a docker, vo VM beží simulovaný Linux|c3.13|virt
 1.3|IPv4 adresácia a subnetting|sim|výpočty, VLSM úlohy a incidenty|c1.11|ipv4 subnet
 1.4|IPv6 adresácia|sim|GUA, LLA, SLAAC, EUI-64, DHCPv6|c1.12 c2.8|ipv6 dhcp6
 1.5|Wireless princípy|sim|pásma, kanály, signál, zabezpečenie, CAPWAP|c2.12 c2.13|wlan wlancfg

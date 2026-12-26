@@ -2,29 +2,35 @@
 
 Simulátor na precvičovanie sieťových porúch k CCNA. Sieť sa počíta v prehliadači: každý výstup príkazu vychádza zo skutočného stavu simulovaných zariadení, nie z pripravených textov.
 
-Hotové sú všetky moduly CCNA 1 a CCNA 2. CCNA 3 ešte nie. Čo presne je a čo nie je hotové, je v [docs/COVERAGE.md](docs/COVERAGE.md).
+Obsah majú všetky moduly CCNA 1, 2 a 3 podľa NetAcad CCNAv7. Čo presne je a čo nie je hotové, je v [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Čo funguje
 
-- 96 druhov incidentov s náhodnými adresami, názvami, portmi a topológiou
-- 33 modulov CCNA 1 a CCNA 2: výklad, 66 praktických úloh, 33 praktických skúšok, 422 otázok a prehľad vedomostí
-- switching: VLAN, trunky, DTP, inter-VLAN routing, PVST+ a Rapid PVST+, EtherChannel
-- DHCP relay, SLAAC a DHCPv6, HSRP, statické cesty IPv4 a IPv6 so zálohou
+- 148 druhov incidentov s náhodnými adresami, názvami, portmi a topológiou, aj s viacerými poruchami naraz
+- 47 modulov: výklad, 97 praktických úloh, 47 praktických skúšok, 605 otázok a prehľad vedomostí
+- pokrytie cieľov CCNA 200-301 v1.1 a v2.0, osnovy NetAcad v7 a v8
+- switching: VLAN, trunky, DTP, inter-VLAN routing, PVST+ a Rapid PVST+, L2 aj L3 EtherChannel
+- OSPFv2 a OSPFv3, ACL, NAT a PAT, GRE a IPsec, QoS, VRF
+- NTP, Syslog, SNMP, TFTP, SCP, RADIUS a TACACS+
+- RESTCONF, Ansible, kontajnery a virtuálne stroje
+- banková pobočka, centrála, dátové centrum, škola, areál a hybridný cloud
+- DHCP relay, SLAAC a DHCPv6, HSRP a VRRP, statické cesty IPv4 a IPv6 so zálohou
 - port security, DHCP snooping, Dynamic ARP Inspection, BPDU Guard
 - Wi-Fi: samostatné AP, WLC s webovou správou, roaming, kanály, WPA2 a RADIUS
 - IPv4 aj IPv6, ARP a Neighbor Discovery, TCP, DHCP, DNS, SSH a Telnet
 - výpočty: podsiete, masky, IPv6 zápis, číselné sústavy
-- Cisco IOS, Linux a Windows terminály, viac naraz, v paneloch alebo samostatných oknách
+- Cisco IOS, Linux, Windows a macOS terminály, viac naraz, v paneloch alebo samostatných oknách
+- rozhranie pre telefón s vlastnou lištou kláves pre terminál
 - topológia, čelné panely zariadení, výmena a prepájanie káblov
 - Packet Analyzer nad skutočnými rámcami simulácie
 - hodnotenie postupu, správa po vyriešení, štatistiky a kariéra
 - sandbox s vlastnými sieťami a poruchami, vrátane homelabu
-- knižnica príkazov s krátkymi úlohami, moduly CCNA 1 až 3
+- knižnica 333 príkazov s krátkymi úlohami
 - ukladanie, export a import, zálohy v desktopovej verzii
 
 ## Čo ešte nie je
 
-Obsah k CCNA 3, ACL, NAT, OSPF, VPN, QoS a automatizácia. Plán je v [docs/ROADMAP.md](docs/ROADMAP.md).
+Loop Guard, remote access VPN, viac oblastí OSPF, FTP, e-mail a optické linky sú iba vo výklade alebo chýbajú. SDN controller, Terraform a AI sa iba vysvetľujú. Šifrovanie sa označuje, nepočíta. Všetky zjednodušenia sú v [docs/MODEL.md](docs/MODEL.md), plán v [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Spustenie
 

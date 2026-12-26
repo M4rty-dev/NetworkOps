@@ -15,8 +15,8 @@ export const pmap = (d: Pick<Device, 'misc'>, name: string): PClass[] | null => 
 const PROTO: Record<string, (p: Ip) => boolean> = { http: p => p.tcp?.dp === 80 || p.tcp?.sp === 80, https: p => p.tcp?.dp === 443 || p.tcp?.sp === 443, ssh: p => p.tcp?.dp === 22 || p.tcp?.sp === 22, dns: p => p.udp?.dp === 53 || p.udp?.sp === 53, icmp: p => !!p.icmp, rtp: p => !!p.udp && p.udp.dp >= 16384 && p.udp.dp <= 32767 }
 export const PROTOS = Object.keys(PROTO)
 interface Pk { p: Ip; go: () => void; t: number }
-interface Q { busy: boolean; q: Map<string, Pk[]>; served: Map<string, number>; tok: Map<string, { t: number; b: number }> }
-const DEPTH = 64
+interface Q { busy: boolean; q: Map<string, Pk[]>; served: Map<string, number>; /** fair-queue: koľko bajtov už odoslal ktorý tok */ flow: Map<string, number>; tok: Map<string, { t: number; b: number }> }
+const DEPTH = 64, flowOf = (p: Ip) => `${p.src}|${p.dst}|${p.proto}|${(p.udp ?? p.tcp)?.sp ?? ''}|${(p.udp ?? p.tcp)?.dp ?? ''}`, longest = (L: Pk[]) => { const m = new Map<string, number>(); for (const x of L) m.set(flowOf(x.p), (m.get(flowOf(x.p)) ?? 0) + 1); return [...m].reduce((a, b) => b[1] > a[1] ? b : a)[0] }
 
 /**
  * Fronty na výstupe rozhrania. Bežia iba tam, kde je pomalá linka (10 Mb/s) alebo politika QoS;
@@ -41,21 +41,21 @@ export class Qos {
   }
   /** Token bucket: rate v bajtoch za ms */
   private bucket(q: Q, k: string, rate: number, burst: number, n: number) { const now = this.net.s.t, e = q.tok.get(k) ?? { t: now, b: burst }; e.b = Math.min(burst, e.b + (now - e.t) * rate); e.t = now; q.tok.set(k, e); if (e.b < n) return false; e.b -= n; return true }
-  private st(d: Device, i: Iface, dir: string) { const k = `${d.id}|${i.name}|${dir}`; let q = this.s.get(k); if (!q) this.s.set(k, q = { busy: false, q: new Map(), served: new Map(), tok: new Map() }); return q }
+  private st(d: Device, i: Iface, dir: string) { const k = `${d.id}|${i.name}|${dir}`; let q = this.s.get(k); if (!q) this.s.set(k, q = { busy: false, q: new Map(), served: new Map(), flow: new Map(), tok: new Map() }); return q }
   /** Vstupná politika: označí paket alebo ho pri prekročení rýchlosti zahodí. */
   mark(d: Device, i: Iface, p: Ip): Ip | null { const P = this.policy(d, i, 'input')?.C; if (!P) return p; const c = this.cls(d, P, p), q = this.st(d, i, 'input'), x = this.act(d, q, i, 'input', c, p); if (x) this.count(d, i, 'input', c.name, p); return x }
   push(d: Device, i: Iface, p: Ip, go: () => void) {
     const { rate, C } = this.plan(d, i), q = this.st(d, i, 'output'), c = this.cls(d, C, p), x = this.act(d, q, i, 'output', c, p); if (!x) return; const pr = val(c.L, 'priority'), n = p.len + 18, L = q.q.get(c.name) ?? []; q.q.set(c.name, L)
     // prioritná fronta má pri zahltení strop, aby neobrala ostatné triedy
     if (pr !== undefined && q.busy && pr !== '' && !this.bucket(q, c.name + 'llq', this.kbps(pr, rate) / 8, Math.max(3000, this.kbps(pr, rate) / 8 * 200), n)) { this.count(d, i, 'output', c.name, p, true); return }
-    if (L.length >= DEPTH) { this.count(d, i, 'output', c.name, p, true); return } this.count(d, i, 'output', c.name, p); if (x !== p) p.dscp = x.dscp; L.push({ p, go, t: this.net.s.t }); if (!q.busy) this.run(d, i, q)
+    const fair = c.L.includes('fair-queue'), k = flowOf(p); if (L.length >= DEPTH) { const big = fair ? longest(L) : k, at = big === k ? -1 : L.findLastIndex(x => flowOf(x.p) === big); if (at < 0) { this.count(d, i, 'output', c.name, p, true); return } this.count(d, i, 'output', c.name, L[at].p, true); L.splice(at, 1) } if (fair && !L.some(x => flowOf(x.p) === k)) { const act = L.map(x => q.flow.get(flowOf(x.p)) ?? 0); q.flow.set(k, Math.max(q.flow.get(k) ?? 0, act.length ? Math.min(...act) : 0)) } this.count(d, i, 'output', c.name, p); if (x !== p) p.dscp = x.dscp; L.push({ p, go, t: this.net.s.t }); if (!q.busy) this.run(d, i, q)
   }
   private kbps(s: string, rate: number) { return s.startsWith('percent') ? rate * +s.split(' ')[1] / 100 : +s.split(' ')[0] }
   /** Najprv prioritná fronta, potom trieda, ktorá zatiaľ dostala najmenej zo svojho podielu */
   private run(d: Device, i: Iface, q: Q) {
-    const { rate, C } = this.plan(d, i), live = [...q.q].filter(([, L]) => L.length); if (!live.length) { q.busy = false; q.served.clear(); return } q.busy = true
+    const { rate, C } = this.plan(d, i), live = [...q.q].filter(([, L]) => L.length); if (!live.length) { q.busy = false; q.served.clear(); q.flow.clear(); return } q.busy = true
     const of = (n: string) => C.find(c => c.name === n), weight = (n: string) => { const c = of(n), b = c && (val(c.L, 'bandwidth remaining') ?? val(c.L, 'bandwidth')); if (b) return Math.max(1, this.kbps(b, rate)); const used = C.reduce((s, y) => s + (val(y.L, 'bandwidth') ? this.kbps(val(y.L, 'bandwidth')!, rate) : val(y.L, 'priority') ? this.kbps(val(y.L, 'priority')!, rate) : 0), 0); return Math.max(rate * .05, rate - used) }
-    const pick = live.find(([n]) => val(of(n)?.L ?? [], 'priority') !== undefined) ?? live.reduce((a, b) => (q.served.get(b[0]) ?? 0) / weight(b[0]) < (q.served.get(a[0]) ?? 0) / weight(a[0]) ? b : a), x = pick[1].shift()!, n = x.p.len + 18; q.served.set(pick[0], (q.served.get(pick[0]) ?? 0) + n); x.go(); this.net.at(n * 8 / rate, () => this.run(d, i, q))
+    const pick = live.find(([n]) => val(of(n)?.L ?? [], 'priority') !== undefined) ?? live.reduce((a, b) => (q.served.get(b[0]) ?? 0) / weight(b[0]) < (q.served.get(a[0]) ?? 0) / weight(a[0]) ? b : a), at = of(pick[0])?.L.includes('fair-queue') ? pick[1].reduce((b, y, j) => (q.flow.get(flowOf(y.p)) ?? 0) < (q.flow.get(flowOf(pick[1][b].p)) ?? 0) ? j : b, 0) : 0, x = pick[1].splice(at, 1)[0], n = x.p.len + 18; q.flow.set(flowOf(x.p), (q.flow.get(flowOf(x.p)) ?? 0) + n); q.served.set(pick[0], (q.served.get(pick[0]) ?? 0) + n); x.go(); this.net.at(n * 8 / rate, () => this.run(d, i, q))
   }
   depth(d: Device, i: Iface, c: string) { return this.s.get(`${d.id}|${i.name}|output`)?.q.get(c)?.length ?? 0 }
 }

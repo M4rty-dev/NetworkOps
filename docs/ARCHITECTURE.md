@@ -37,17 +37,27 @@ Protokoly sú v samostatných triedach nad `Net`:
 | `tcp.ts` (`net.tcp`) | spojenia, handshake, opakovanie, ukončenie |
 | `services.ts` (`net.svc`) | DNS, DHCP vrátane relay, HTTP, SSH a Telnet |
 | `l2.ts` (`net.l2`) | VLAN, trunky, DTP, EtherChannel, STP, port security, DHCP snooping, DAI |
-| `fhrp.ts` (`net.fhrp`) | HSRP |
+| `fhrp.ts` (`net.fhrp`) | HSRP, VRRP a sledované objekty |
+| `ospf.ts` (`net.ospf`) | OSPFv2 a OSPFv3: susedstvá, DR a BDR, LSDB, SPF |
+| `acl.ts` | čítanie, úprava a vyhodnotenie ACL |
+| `nat.ts` (`net.nat`) | preklad adries a tabuľka prekladov |
+| `vpn.ts` (`net.vpn`) | GRE, IKE a IPsec |
+| `qos.ts` (`net.qos`) | triedy, politiky, fronty, police a shape |
+| `mgmt.ts` (`net.mgmt`) | hodiny a NTP, Syslog, SNMP, TFTP |
+| `aaa.ts`, `rest.ts` | overenie cez RADIUS a TACACS+, RESTCONF |
+| `auto.ts`, `files.ts`, `host.ts` | Ansible, súbory na Linuxe, firewall |
 | `dhcp6.ts` (`net.dhcp6`) | DHCPv6 server, klient a relay |
 | `wlan.ts` (`net.wlan`) | pripojenie klientov, roaming, rušenie, CAPWAP, 802.1X |
 
 Nastavenie nových funkcií je uložené ako riadky v tvare running-config: `Iface.cfg` pre rozhranie a `Device.misc` pre celé zariadenie. `l2.ts`, `fhrp.ts` a `dhcp6.ts` z nich počítajú správanie, preto uloženie, výpis aj porovnanie konfigurácie fungujú bez ďalšieho kódu.
 
+Router spracuje paket v poradí: vstupný ACL, označenie QoS, IPsec a GRE, NAT z outside, smerovanie, NAT do outside, šifrovanie, výstupný ACL, fronta. Vlastné pakety routera výstupný ACL nekontroluje. Zložené bloky, napríklad ACL alebo `router ospf`, sú jeden riadok v `misc` s časťami oddelenými znakom `|`.
+
 `upgrade()` v `net.ts` doplní chýbajúce polia, aby sa načítali aj siete uložené staršou verziou.
 
 ## Terminály
 
-Terminál vyberá `shellFor` v `src/engine/shells.ts` podľa zariadenia. `Ios`, `Linux`, `Windows` a `Gui` majú spoločné rozhranie `Shell` v `src/engine/cli.ts`. `run()` je generátor. Posiela text, stránkovaný výstup, čakanie v simulovanom čase alebo otázku. Rozhranie si čas natiahne na skutočný, testy ho preskočia cez `exec()`.
+Terminál vyberá `shellFor` v `src/engine/shells.ts` podľa zariadenia. `Ios`, `Linux`, `Windows`, `Mac` a `Gui` majú spoločné rozhranie `Shell` v `src/engine/cli.ts`. `run()` je generátor. Posiela text, stránkovaný výstup, čakanie v simulovanom čase alebo otázku. Rozhranie si čas natiahne na skutočný, testy ho preskočia cez `exec()`.
 
 `Gui` (`gui.ts`) je webová správa AP a WLC. Každé tlačidlo v `src/ui/web.tsx` pošle jeden riadok, napríklad `gui wlan 2 key ...`, takže sa zapíše, vyhodnotí a otestuje rovnako ako príkaz.
 
@@ -59,15 +69,16 @@ Príkaz, ktorý simulátor nepozná, to povie. Výstup sa nikdy nevymýšľa.
 
 `TOPO[id](seed)` postaví zdravú sieť. Zariadenia majú úlohy (`users`, `server`, `r`, `sw`), poruchy pracujú s úlohami, nie s názvami. Incident je dvojica šablóna a semienko, takže sa vždy postaví rovnako.
 
-`topologies2.ts` obsahuje siete CCNA 2: VLAN, budova s L3 switchmi, tri routery a Wi-Fi. `setup.ts` pridáva k hotovej topológii IPv6, DNS, DHCP, SSH alebo Windows stanicu. Pôvodné topológie sa nemenia, preto staré tickety zostávajú rovnaké, čo stráži `tests/compat.test.ts`.
+`topologies2.ts` obsahuje siete CCNA 2: VLAN, budova s L3 switchmi, tri routery a Wi-Fi. `topologies3.ts` obsahuje podnikové siete CCNA 3: OSPF medzi mestami, VPN, bankovú pobočku, centrálu, dátové centrum, školu, areál a hybridný cloud. `setup.ts` pridáva k hotovej topológii IPv6, DNS, DHCP, SSH alebo Windows stanicu. Pôvodné topológie sa nemenia, preto staré tickety zostávajú rovnaké, čo stráži `tests/compat.test.ts`.
 
 ## Moduly
 
 | Súbor | Obsah |
 |---|---|
-| `lessons.ts`, `lessons1.ts`, `lessons2.ts` | výklad a otázky, prvá možnosť je správna, poradie sa mieša pri zobrazení |
-| `labs.ts`, `labs1.ts`, `labs2.ts` | praktické úlohy a skúšky, úlohy CCNA 2 majú vlastné siete: príprava siete, kontroly stavu a vzorový postup |
+| `lessons.ts`, `lessons1.ts` až `lessons3.ts` | výklad a otázky, prvá možnosť je správna, poradie sa mieša pri zobrazení |
+| `labs.ts`, `labs1.ts` až `labs3.ts` | praktické úlohy a skúšky, siete úloh CCNA 3 sú v `labnets.ts`: príprava siete, kontroly stavu a vzorový postup |
 | `modules.ts` | ktoré incidenty a príkazy patria k modulu |
+| `curriculum.ts` | moduly v7, osnova v8 ako odkazy na moduly v7, ciele skúšok; počty v tabuľke pokrytia ráta `coverOf` z obsahu |
 | `drill.ts` | výpočty s náhodnými číslami |
 | `src/game/study.ts` | zostavenie testu, hodnotenie, zápis do profilu |
 
@@ -89,6 +100,8 @@ Nový incident je jeden záznam v `TEMPLATES`: topológie, príčina, náročnos
 - `Term` (`src/ui/term.ts`) je editor riadku nad xterm.js. Vlastní svoj DOM prvok, preto prežije presun panela aj oddelenie do okna.
 - `app` (`src/ui/app.ts`) spája profil, incident a sandbox a každých 5 sekúnd ukladá.
 - V režimoch Independent a Assessment topológia neukazuje stav liniek, iba dokumentáciu.
+
+- Telefón: `src/ui/mobile.ts` dá stránke triedu `narrow` do šírky 800 px alebo naležato. Namiesto panelov dockview sa ukáže vždy jedna časť na celú obrazovku a hlavné sekcie sú v lište dole. `PhoneTerm` je ten istý `Term`, iba sa doň píše cez bežné pole a lištu s Tab, otáznikom a šípkami, lebo klávesnice telefónov ich nemajú. Keď sa klávesnica vysunie, lišty sa skryjú.
 
 ## Desktop
 
