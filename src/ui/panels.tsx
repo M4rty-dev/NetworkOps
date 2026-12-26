@@ -38,7 +38,7 @@ export const Ticket = ({ s }: { s: Session }) => { useSession(s); const t = s.ti
 /** Nápovedy po krokoch. Riešenie je až posledné. */
 export function Hints({ s }: { s: Session }) {
   const sc = s.scenario, how = app.p.settings.hints; if (!sc || !s.live || s.kind !== 'incident') return null; if (how === 'none') return <p className="dim">Nápovedy sú v nastaveniach vypnuté.</p>
-  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : `${s.net.dev(f.dev).host}: ${[...f.lines, ...(f.answers ?? [])].join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
+  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : 'gui' in f ? `${s.net.dev(f.gui).host}: ${f.text}` : `${s.net.dev(f.dev).host}: ${[...f.lines, ...(f.answers ?? [])].join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
   return <div className="hints"><h4>Nápoveda</h4>{all.slice(0, n).map((h, k) => <p key={k}>{h}</p>)}{n < all.length && <button onClick={() => s.hint(all[n])}>{n === 0 ? 'Naznačiť oblasť' : n === 1 ? 'Odporučiť príkaz' : 'Ukázať riešenie'}</button>}<p className="dim">Každá nápoveda zníži body za diagnostiku o 3.</p></div>
 }
 

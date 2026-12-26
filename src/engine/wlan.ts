@@ -5,7 +5,7 @@ import type { Cable, Device, Frame, Iface, Radio, RadiusMsg, Udp, WifiClient, Wl
 export interface Seen { ap: Device; radio: Radio; wlan: W; rssi: number; bssid: string; /** WLC, ktorý AP riadi */ wlc: Device | null }
 /** Úroveň signálu v dBm podľa vzdialenosti, 5 GHz sa tlmí viac */
 export const rssi = (m: number, band: Radio['band']) => Math.round((band === '5' ? -47 : -41) - 27 * Math.log10(Math.max(1, m)))
-const MIN = -80
+const MIN = -80, DEAD = 'server RADIUS neodpovedá'
 /** Prekrývajú sa kanály v pásme 2,4 GHz? Čisté sú iba 1, 6 a 11. */
 export const overlap = (a: Radio, b: Radio) => a.band === b.band && (a.band === '5' ? a.ch === b.ch : Math.abs(a.ch - b.ch) < 5)
 export const bssid = (ap: Device, r: Radio, w: W) => { const m = ap.ifs[0].mac; return m.slice(0, 11) + ((parseInt(m[11], 16) & 8) | (r.band === '5' ? 4 : 0) | (w.id & 3)).toString(16) }
@@ -24,7 +24,7 @@ export class Wlan {
     for (const { d, i, w } of this.clients()) {
       const old = w.as; if (!i.up || !d.on || !w.ssid) { w.as = null; w.why = i.up ? 'bez profilu' : 'karta je vypnutá'; continue } const L = this.scan(w).filter(x => x.wlan.ssid === w.ssid && x.rssi >= MIN); if (!L.length) { w.as = null; w.why = 'sieť sa nenašla'; continue }
       const S = L.filter(x => x.wlan.sec === w.sec); if (!S.length) { w.as = null; w.why = 'iné zabezpečenie'; continue } const best = S.filter(x => x.radio.band === '5' && x.rssi >= -67)[0] ?? S[0], stay = old && S.find(x => x.ap.id === old.ap && x.radio.band === old.band), pick = stay && best.rssi - stay.rssi < 8 && stay.rssi >= -72 ? stay : best
-      if (w.sec === 'ent') { const k = `${pick.wlc?.id ?? pick.ap.id}|${w.ssid}|${w.user}|${w.key}`; if (w.eap?.k !== k) { w.as = null; w.why = 'overuje sa'; this.eap(d, i, w, pick, k); continue } if (!w.eap.ok) { w.as = null; w.why = 'overenie zlyhalo'; continue } } else if (w.sec !== 'open' && pick.wlan.key !== w.key) { w.as = null; w.why = 'nesprávne heslo'; continue }
+      if (w.sec === 'ent') { const k = `${pick.wlc?.id ?? pick.ap.id}|${w.ssid}|${w.user}|${w.key}`; if (w.eap?.k !== k) { w.as = null; w.why = 'overuje sa'; this.eap(d, i, w, pick, k); continue } if (!w.eap.ok) { w.as = null; if (w.why !== DEAD) w.why = 'overenie zlyhalo'; else if (!this.busy.has('r' + d.id)) { this.busy.add('r' + d.id); this.net.at(30_000, () => { this.busy.delete('r' + d.id); if (w.eap && !w.eap.ok && w.why === DEAD) { delete w.eap; this.net.refresh() } }) } continue } } else if (w.sec !== 'open' && pick.wlan.key !== w.key) { w.as = null; w.why = 'nesprávne heslo'; continue }
       w.as = { ap: pick.ap.id, ssid: w.ssid, band: pick.radio.band, vlan: pick.wlan.vlan, ...(pick.wlc ? { wlc: pick.wlc.id } : {}) }; w.why = undefined; if (old && old.ap !== w.as.ap) this.net.at(5, () => this.net.announce(d, i))
     }
   }
@@ -35,7 +35,7 @@ export class Wlan {
   rate(_d: Device, i: Iface): number { const w = i.wifi!, a = w.as; if (!a) return 0; const r = this.net.dev(a.ap).wl!.radios!.find(x => x.band === a.band)!, s = rssi(w.dist[a.ap], a.band), top = (a.band === '5' ? 210 : 65) * (r.width / 20) ** .8 * (a.band === '5' ? .5 : 1); return Math.max(1, top * Math.min(1, Math.max(.06, (s + 85) / 30)) * this.clean(w)) }
 
   // ---- rámce ----
-  send(d: Device, i: Iface, f: Frame) { const a = i.wifi!.as; if (!a || !i.up || !d.on) return; i.c.outP++; i.c.outB += f.len; this.net.cap(d, i, 'out', f); if (this.lost(i)) { i.c.outErr++; return } const ap = this.net.dev(a.ap); this.net.at(this.delay(d, i, f), () => { if (i.wifi!.as?.ap === ap.id) this.fromAir(ap, d, i, f) }) }
+  send(d: Device, i: Iface, f: Frame) { const a = i.wifi!.as; if (!a || !i.up || !d.on) return; if (f.ip?.path) f = { ...f, ip: { ...f.ip, path: [...f.ip.path, { cable: 'air-' + d.id, d: d.id, i: i.name }] } }; i.c.outP++; i.c.outB += f.len; this.net.cap(d, i, 'out', f); if (this.lost(i)) { i.c.outErr++; return } const ap = this.net.dev(a.ap); this.net.at(this.delay(d, i, f), () => { if (i.wifi!.as?.ap === ap.id) this.fromAir(ap, d, i, f) }) }
   /** 802.11 stratené rámce opakuje. Strata sa prejaví až pri slabom signále alebo silnom rušení. */
   private lost(i: Iface) { const w = i.wifi!, s = rssi(w.dist[w.as!.ap], w.as!.band), p = (s < -76 ? .15 : 0) + (this.clean(w) < .35 ? .12 : 0); return p > 0 && this.net.rnd() < p }
   private delay(d: Device, i: Iface, f: Frame) { return 1.2 + f.len * 8 / this.rate(d, i) / 1000 + this.net.rnd() }
@@ -67,8 +67,8 @@ export class Wlan {
 
   // ---- 802.1X ----
   private eap(d: Device, _i: Iface, w: WifiClient, s: Seen, k: string) {
-    const b = `${d.id}|${k}`; if (this.busy.has(b)) return; this.busy.add(b); const at = s.wlc ?? s.ap, R = at.wl!.radius, id = ++this.net.s.seq; let n = 0, end = false; const fin = (ok: boolean, keep = true) => { if (end) return; end = true; this.busy.delete(b); this.wait.delete(id); if (keep) w.eap = { k, ok }; else w.why = 'server RADIUS neodpovedá'; this.net.refresh() }
-    this.wait.set(id, m => fin(m.op === 'Access-Accept')); const go = () => { if (end) return; if (!R || n++ >= 3) { end = true; this.busy.delete(b); this.wait.delete(id); w.why = 'server RADIUS neodpovedá'; w.eap = { k, ok: false }; this.net.at(30_000, () => { if (w.eap?.k === k && !w.eap.ok) { delete w.eap; this.net.refresh() } }); this.net.refresh(); return } const src = this.net.srcFor(at, R.ip); if (src) this.net.sendIp(at, { src, dst: R.ip, ttl: 255, proto: 17, df: false, len: 148, udp: { sp: 1812, dp: 1812, len: 120, radius: { id, op: 'Access-Request', user: w.user ?? '', k: w.key, sec: R.key } } }); this.net.at(2000, go) }; this.net.at(20, go)
+    const b = `${d.id}|${k}`; if (this.busy.has(b)) return; this.busy.add(b); const at = s.wlc ?? s.ap, R = at.wl!.radius, id = ++this.net.s.seq; let n = 0, end = false; const fin = (ok: boolean) => { if (end) return; end = true; this.busy.delete(b); this.wait.delete(id); w.why = undefined; w.eap = { k, ok }; this.net.refresh() }
+    this.wait.set(id, m => fin(m.op === 'Access-Accept')); const go = () => { if (end) return; if (!R || n++ >= 3) { end = true; this.busy.delete(b); this.wait.delete(id); w.why = DEAD; w.eap = { k, ok: false }; this.net.refresh(); return } const src = this.net.srcFor(at, R.ip); if (src) this.net.sendIp(at, { src, dst: R.ip, ttl: 255, proto: 17, df: false, len: 148, udp: { sp: 1812, dp: 1812, len: 120, radius: { id, op: 'Access-Request', user: w.user ?? '', k: w.key, sec: R.key } } }); this.net.at(2000, go) }; this.net.at(20, go)
   }
   radius(d: Device, src: number, dst: number, m: RadiusMsg): boolean {
     if (m.op !== 'Access-Request') { this.wait.get(m.id)?.(m); return true } if (!d.svc.some(s => s.on && s.unit === 'freeradius')) return false; const c = d.rad?.clients.find(x => x.ip === src); if (!c || c.key !== m.sec) return true
