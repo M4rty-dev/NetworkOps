@@ -26,7 +26,7 @@ export interface Settings { language: 'sk'; theme: 'dark' | 'light'; terminalFon
 export interface Profile { version: 1; modules: Record<string, State>; skills: Record<string, State>; customModules: { id: string; course: string; n: number; title: string }[]; settings: Settings; tickets: Ticket[]; active: ActiveIncident | null; history: Result[]; nextTicket: number; /** položky Command Academy, ktoré si hráč vyskúšal */ practiced: string[] }
 
 /** Položka knižnice príkazov. `example` musí v simulátore naozaj bežať, kontroluje to test. */
-export interface CommandDoc { id: string; os: 'ios' | 'linux'; syntax: string; mode: string; purpose: string; args: { name: string; text: string }[]; example: { dev: 'r1' | 'sw1' | 'u0' | 'srv'; lines: string[] }; output: { part: string; text: string }[]; when: string[]; skills: string[] }
+export interface CommandDoc { id: string; os: 'ios' | 'linux' | 'win'; syntax: string; mode: string; purpose: string; args: { name: string; text: string }[]; example: { dev: 'r1' | 'sw1' | 'u0' | 'srv' | /** Windows stanica */ 'w0'; lines: string[] }; output: { part: string; text: string }[]; when: string[]; skills: string[] }
 
 /** Jediné, čo desktopová verzia smie sprístupniť rozhraniu. Simulácia nikdy nevolá systém. */
 export interface DesktopApi { platform: string; saveBackup(json: string): Promise<string>; listBackups(): Promise<{ name: string; at: string }[]>; readBackup(name: string): Promise<string> }

@@ -1,5 +1,9 @@
-import { BCAST, inNet, ip as IP, netOf, str } from './ip'
-import type { Arp, Cable, Captured, Counters, DevCfg, Device, End, Frame, Hop, Icmp, Iface, Ip, Kind, LinkInfo, NetState, RibRoute } from './types'
+import { BCAST, inNet, ip as IP, netOf, parseIp, str } from './ip'
+import { ip6, parse6, str6, type Addr } from './ip6'
+import { defaultServices, Services } from './services'
+import { Tcp } from './tcp'
+import type { Arp, Cable, Captured, Counters, DevCfg, Device, End, Frame, Hop, Icmp, Iface, Ip, Kind, LinkInfo, NetState, RibRoute, Tcp as Seg, Udp } from './types'
+import { on6, V6 } from './v6'
 
 export const zero = (): Counters => ({ inP: 0, inB: 0, outP: 0, outB: 0, bc: 0, crc: 0, runts: 0, giants: 0, inErr: 0, coll: 0, late: 0, outErr: 0 })
 const LONG: [RegExp, string, string][] = [[/^GigabitEthernet/, 'Gi', 'Gig '], [/^FastEthernet/, 'Fa', 'Fas '], [/^Vlan/, 'Vl', 'Vlan '], [/^Loopback/, 'Lo', 'Loop ']]
@@ -8,8 +12,19 @@ export const cdpIf = (n: string) => { for (const [r, , s] of LONG) if (r.test(n)
 export const isIos = (d: Device) => d.kind === 'router' || d.kind === 'switch'
 /** Router preposiela pakety medzi rozhraniami, ostatné zariadenia iba prijímajú svoje. */
 const forwards = (k: Kind) => k === 'router' || k === 'cloud'
-export const cfgOf = (d: Device): DevCfg => structuredClone({ host: d.host, ifs: d.ifs.map(({ name, up, ip, speed, duplex, mtu, desc, proxyArp }) => ({ name, up, ip, speed, duplex, mtu, desc, proxyArp })), routes: d.routes, gw: d.gw, arpS: d.arpS, misc: d.misc })
-export const sameCfg = (a: DevCfg | null, b: DevCfg | null) => JSON.stringify(a) === JSON.stringify(b)
+/** Konfigurácia bez toho, čo sa zariadenie naučilo zo siete (DHCP, SLAAC, Router Advertisement) */
+export const cfgOf = (d: Device): DevCfg => structuredClone(norm({ host: d.host, ifs: d.ifs, routes: d.routes.filter(r => !r.dhcp), gw: d.gw, arpS: d.arpS, misc: d.misc, routes6: d.routes6.filter(r => r.ra === undefined), dns: d.dns.filter(x => !x.dhcp).map(x => x.a), dhcpd: d.dhcpd }))
+/** Rovnaké poradie a úplnosť polí aj pre konfigurácie uložené staršou verziou */
+const norm = (c: Partial<DevCfg> & Pick<DevCfg, 'host' | 'ifs' | 'routes' | 'gw' | 'arpS' | 'misc'>): DevCfg => ({ host: c.host, ifs: c.ifs.map(({ name, up, ip, speed, duplex, mtu, desc, proxyArp, ip6, v6, auto6, dhcp }) => ({ name, up, ip: ip.filter(x => !x.dhcp), speed, duplex, mtu, desc, proxyArp, ip6: (ip6 ?? []).filter(a => a.how !== 'slaac' && a.how !== 'll').map(({ dup: _, ...a }) => a), v6: v6 ?? false, auto6: auto6 ?? false, dhcp: dhcp ?? false })), routes: c.routes, gw: c.gw, arpS: c.arpS, misc: c.misc, routes6: c.routes6 ?? [], dns: c.dns ?? [], dhcpd: c.dhcpd ?? { pools: [], excl: [] } })
+export const sameCfg = (a: DevCfg | null, b: DevCfg | null) => JSON.stringify(a && norm(a)) === JSON.stringify(b && norm(b))
+/** Doplní polia, ktoré stav uložený staršou verziou ešte nemá. Nič existujúce nemení. */
+export const upgrade = (s: NetState): NetState => {
+  for (const d of s.devs) { for (const i of d.ifs) { i.ip6 ??= []; i.v6 ??= d.kind === 'linux'; i.auto6 ??= d.kind === 'linux'; i.dhcp ??= false }
+    if (d.startup) { const k = d.startup.ifs[0] && !('v6' in d.startup.ifs[0]); d.startup = norm(d.startup); if (k) for (const i of d.startup.ifs) { i.v6 = d.kind === 'linux'; i.auto6 = d.kind === 'linux' } }
+    d.nd ??= []; d.routes6 ??= []; d.svc ??= defaultServices(d); d.conns ??= []; d.leases ??= []; d.dhcpd ??= { pools: [], excl: [] }; d.dns ??= []; d.zone ??= []; d.fwd ??= null }
+  return s
+}
+const group = (m: string) => m === BCAST || m.startsWith('3333')
 
 type IcmpFn = (p: Ip, t: number) => void
 interface Ev { t: number; n: number; f: () => void }
@@ -22,14 +37,16 @@ const ARP_IOS = 4 * 36e5, MAC_AGE = 3e5
 export class Net {
   private q: Ev[] = []; private n = 0; private wait = new Map<string, Ip[]>(); private last = new Map<string, boolean>(); private frag = new Map<string, number>(); private unreach = new Map<string, number>()
   private icmpFn = new Map<string, Set<IcmpFn>>(); private capFn = new Set<(c: Captured) => void>(); private logFn = new Set<(d: Device, m: string) => void>(); private chgFn = new Set<() => void>(); private capN = 0
-  constructor(public s: NetState) { for (const d of s.devs) for (const i of d.ifs) this.last.set(d.id + i.name, this.link(d, i).up) }
+  readonly v6: V6; readonly tcp: Tcp; readonly svc: Services; private ports = new Map<string, () => void>()
+  constructor(public s: NetState) { upgrade(s); this.v6 = new V6(this); this.tcp = new Tcp(this); this.svc = new Services(this); for (const d of s.devs) for (const i of d.ifs) if (i.dhcp && !i.ip.length && this.link(d, i).up) this.svc.start(d, i); for (const d of s.devs) for (const i of d.ifs) this.last.set(d.id + i.name, this.link(d, i).up) }
 
   // ---- pomocné ----
   dev(id: string) { return this.s.devs.find(d => d.id === id)! }
   ifc(d: Device, name: string) { return d.ifs.find(i => i.name === name) }
   rnd() { let t = (this.s.rng = (this.s.rng + 0x6d2b79f5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
   now() { return this.s.epoch + this.s.t }
-  private at(ms: number, f: () => void) { const e = { t: this.s.t + ms, n: this.n++, f }; let i = this.q.length; while (i > 0 && (this.q[i - 1].t > e.t)) i--; this.q.splice(i, 0, e) }
+  /** Naplánuje udalosť v simulovanom čase */
+  at(ms: number, f: () => void) { const e = { t: this.s.t + ms, n: this.n++, f }; let i = this.q.length; while (i > 0 && (this.q[i - 1].t > e.t)) i--; this.q.splice(i, 0, e) }
   /** Posunie čas o ms a vykoná všetko, čo sa malo medzitým stať. */
   advance(ms: number) { this.until(() => false, ms) }
   /** Beží, kým neplatí podmienka, najviac max ms. Vráti, koľko času ubehlo. */
@@ -58,17 +75,20 @@ export class Net {
     for (const d of this.s.devs) for (const i of d.ifs) {
       const k = d.id + i.name, was = this.last.get(k), l = this.link(d, i); if (was === l.up) continue; this.last.set(k, l.up)
       if (isIos(d) && d.on) { if (!i.up) this.log(d, `%LINK-5-CHANGED: Interface ${i.name}, changed state to administratively down`); else this.log(d, `%LINK-3-UPDOWN: Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`); this.log(d, `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`) }
-      if (!l.up) { d.macs = d.macs.filter(m => m.port !== i.name); d.arp = d.arp.filter(a => a.ifn !== i.name) } else if (i.l3) this.announce(d, i)
+      if (!l.up) { d.macs = d.macs.filter(m => m.port !== i.name); d.arp = d.arp.filter(a => a.ifn !== i.name); if (i.l3) { this.v6.down(d, i); if (i.dhcp) this.svc.forget(d, i) } } else if (i.l3) { this.announce(d, i); this.v6.up(d, i); if (i.dhcp) this.svc.start(d, i) }
     }
     for (const d of this.s.devs) if (isIos(d)) for (const i of d.ifs) { const k = 'dx' + d.id + i.name, l = this.link(d, i), p = l.mismatch ? this.peer(d, i) : null, bad = !!p && isIos(p.d); if (bad && !this.last.get(k)) this.log(d, `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${l.dup === 'full' ? 'not ' : ''}half duplex), with ${p!.d.host} ${p!.i.name} (${l.dup === 'full' ? '' : 'not '}half duplex).`); this.last.set(k, bad) }
     this.chgFn.forEach(f => f())
   }
+  /** Oznámi zmenu, ktorú si zariadenie urobilo samo, napríklad pri DHCP. */
+  touched() { this.chgFn.forEach(f => f()) }
   announce(d: Device, i: Iface) { for (const a of i.ip) this.at(5, () => this.sendArp(d, i, { op: 1, smac: i.mac, sip: a.a, tmac: '0'.repeat(12), tip: a.a }, BCAST)) }
   plug(id: string, on: boolean) { this.s.cables.find(c => c.id === id)!.plugged = on; this.refresh() }
   newCable(id: string) { const c = this.s.cables.find(c => c.id === id)!; c.plugged = false; this.refresh(); c.noise = 0; c.plugged = true; this.refresh() }
-  apply(d: Device, c: DevCfg) { const x = structuredClone(c); d.host = x.host; d.routes = x.routes; d.gw = x.gw; d.arpS = x.arpS; d.misc = x.misc; for (const i of d.ifs) Object.assign(i, x.ifs.find(y => y.name === i.name)) }
+  apply(d: Device, c: DevCfg) { const x = structuredClone(c); d.host = x.host; d.routes = x.routes; d.gw = x.gw; d.arpS = x.arpS; d.misc = x.misc; d.routes6 = x.routes6; d.dns = x.dns.map(a => ({ a })); d.dhcpd = x.dhcpd; d.ifs = d.ifs.filter(i => !i.name.startsWith('Loopback') || x.ifs.some(y => y.name === i.name)); for (const y of x.ifs) if (y.name.startsWith('Loopback') && !this.ifc(d, y.name)) this.loopback(d, y.name); for (const i of d.ifs) Object.assign(i, x.ifs.find(y => y.name === i.name)) }
+  loopback(d: Device, name: string) { d.ifs.push({ name, mac: d.ifs[0].mac, up: true, l3: true, virt: true, ip: [], speed: 'auto', duplex: 'auto', max: 1000, mtu: 1514, desc: '', proxyArp: false, c: zero(), ip6: [], v6: false, auto6: false, dhcp: false }) }
   /** Reštart: running-config sa zahodí a načíta sa uložená konfigurácia. */
-  reboot(d: Device) { if (d.startup) this.apply(d, d.startup); else for (const i of d.ifs) { i.ip = []; i.up = d.kind === 'switch' && !i.virt; i.desc = ''; i.speed = i.duplex = 'auto' } if (!d.startup) { d.routes = []; d.gw = null; d.arpS = []; d.misc = []; d.host = d.kind === 'switch' ? 'Switch' : 'Router' } d.arp = []; d.macs = []; d.log = []; for (const i of d.ifs) i.c = zero(); d.boot = this.s.t; this.refresh() }
+  reboot(d: Device) { if (d.startup) this.apply(d, d.startup); else for (const i of d.ifs) { i.ip = []; i.up = d.kind === 'switch' && !i.virt; i.desc = ''; i.speed = i.duplex = 'auto'; i.ip6 = []; i.v6 = false } if (!d.startup) { d.routes6 = []; d.dns = []; d.dhcpd = { pools: [], excl: [] }; d.routes = []; d.gw = null; d.arpS = []; d.misc = []; d.host = d.kind === 'switch' ? 'Switch' : 'Router' } d.arp = []; d.nd = []; d.leases = []; d.macs = []; d.log = []; this.tcp.reset(d); for (const v of d.svc) v.on = v.boot; for (const i of d.ifs) { i.c = zero(); this.last.set(d.id + i.name, false) } d.boot = this.s.t; this.refresh() }
 
   private tx(d: Device, i: Iface, f: Frame) {
     const l = this.link(d, i); if (!l.up) return; const p = this.peer(d, i)!, hop: Hop = { cable: p.c.id, d: d.id, i: i.name }; if (f.ip?.path) f = { ...f, ip: { ...f.ip, path: [...f.ip.path, hop] } }
@@ -83,7 +103,7 @@ export class Net {
   private cap(d: Device, i: Iface, dir: 'in' | 'out', f: Frame) { if (this.capFn.size) { const c = { n: ++this.capN, t: this.s.t, d: d.id, i: i.name, dir, f }; this.capFn.forEach(g => g(c)) } }
   private rx(d: Device, i: Iface, f: Frame) {
     if (!this.link(d, i).up) return; i.c.inP++; i.c.inB += f.len; if (f.dst === BCAST) i.c.bc++; this.cap(d, i, 'in', f)
-    if (d.kind === 'switch') this.bridge(d, i, f); else if (f.dst === i.mac || f.dst === BCAST) this.up(d, i, f)
+    if (d.kind === 'switch') this.bridge(d, i, f); else if (f.dst === i.mac || f.dst === BCAST || (f.ip6 && this.v6.member(i, d, f.dst))) this.up(d, i, f)
   }
 
   // ---- switching ----
@@ -91,14 +111,14 @@ export class Net {
     if (i) { const e = d.macs.find(m => m.mac === f.src); if (e) { e.port = i.name; e.t = this.s.t } else d.macs.push({ mac: f.src, port: i.name, t: this.s.t }) }
     d.macs = d.macs.filter(m => this.s.t - m.t < MAC_AGE)
     const svi = d.ifs.find(x => x.virt && x.l3); if (i && svi && (f.dst === svi.mac || f.dst === BCAST) && this.link(d, svi).up) this.up(d, svi, f); if (svi && f.dst === svi.mac) return
-    const hit = f.dst === BCAST ? undefined : d.macs.find(m => m.mac === f.dst)
+    const hit = group(f.dst) ? undefined : d.macs.find(m => m.mac === f.dst)
     if (hit) { if (hit.port !== i?.name) this.tx(d, this.ifc(d, hit.port)!, f) } else for (const o of d.ifs) if (!o.virt && o.name !== i?.name) this.tx(d, o, f)
   }
-  private send(d: Device, i: Iface, f: Frame) { if (i.virt) { if (this.link(d, i).up) this.bridge(d, null, f) } else this.tx(d, i, f) }
+  send(d: Device, i: Iface, f: Frame) { if (i.virt) { if (this.link(d, i).up) this.bridge(d, null, f) } else this.tx(d, i, f) }
 
   // ---- ARP ----
   private sendArp(d: Device, i: Iface, arp: Arp, dst: string) { this.send(d, i, { src: i.mac, dst, type: 0x0806, len: 64, arp }) }
-  private up(d: Device, i: Iface, f: Frame) { if (f.arp) this.arpIn(d, i, f.arp); else if (f.ip) this.ipIn(d, i, f.ip) }
+  private up(d: Device, i: Iface, f: Frame) { if (f.arp) this.arpIn(d, i, f.arp); else if (f.ip) this.ipIn(d, i, f.ip); else if (f.ip6) this.v6.input(d, i, f.ip6) }
   private arpIn(d: Device, i: Iface, a: Arp) {
     const mine = i.ip.some(x => x.a === a.tip); if (i.ip.some(x => x.a === a.sip) && a.smac !== i.mac) { if (isIos(d)) this.log(d, `%IP-4-DUPADDR: Duplicate address ${str(a.sip)} on ${i.name}, sourced by ${a.smac.replace(/(....)(?!$)/g, '$1.')}`); if (mine && a.op === 1 && a.sip === a.tip) this.at(1, () => this.sendArp(d, i, { op: 2, smac: i.mac, sip: a.tip, tmac: a.smac, tip: a.sip }, a.smac)); return }
     const e = d.arp.find(x => x.ip === a.sip && x.ifn === i.name), lock = e?.st === 'ok' && d.kind === 'linux' && this.s.t - e.t < 1000
@@ -146,6 +166,7 @@ export class Net {
     const max = (i.mtu - 20) & ~7, data = p.len - 20; for (let o = 0; o < data; o += max) { const n = Math.min(max, data - o); this.l2(d, i, nh, { ...p, len: n + 20, off: p.off + o, mf: p.mf || o + n < data }) }
   }
   private ipIn(d: Device, i: Iface, p: Ip) {
+    if (p.dst === 0xffffffff) { if (p.udp) this.svc.udp(d, p.src, p.dst, p.udp, i); return }
     if (this.own(d, p.dst) || i.ip.some(x => p.dst === ((netOf(x.a, x.p) | ~(x.p ? (0xffffffff << (32 - x.p)) : 0)) >>> 0))) { this.deliver(d, p); return }
     if (!forwards(d.kind)) return
     if (p.ttl <= 1) { this.err(d, p, 11, 0, i.ip[0]?.a); return }
@@ -157,9 +178,21 @@ export class Net {
   private deliver(d: Device, p: Ip) {
     if (p.mf || p.off) { const k = `${d.id}|${p.src}|${p.id}`, got = (this.frag.get(k) ?? 0) + p.len - 20, whole = 8 + (p.icmp?.len ?? 0); if (got < whole) { this.frag.set(k, got); return } this.frag.delete(k); p = { ...p, mf: false, off: 0, len: whole + 20 } }
     if (p.icmp?.type === 8) { const src = this.own(d, p.dst) ? p.dst : this.srcFor(d, p.src); if (src) this.sendIp(d, { src, dst: p.src, ttl: isIos(d) ? 255 : 64, proto: 1, df: p.df && p.len <= 1500, len: p.len, icmp: { ...p.icmp, type: 0 }, ...(p.path ? { path: p.path } : {}) }); return }
-    if (p.udp) { this.err(d, p, 3, 3, p.dst); return }
+    if (p.udp) { if (!this.svc.udp(d, p.src, p.dst, p.udp)) this.err(d, p, 3, 3, p.dst); return }
+    if (p.tcp) { this.tcp.input(d, p.src, p.dst, p.tcp); return }
+    const n = p.icmp?.inner; if (n?.tcp && p.icmp!.type === 3 && p.icmp!.code !== 4) this.tcp.unreachable(d, n.src, n.tcp.sp); if (n?.udp && p.icmp!.type === 3) this.ports.get(`${d.id}|${n.udp.sp}`)?.()
     if (p.icmp) this.icmpFn.get(d.id)?.forEach(f => f(p, this.s.t))
   }
+
+  // ---- spoločné pre IPv4 aj IPv6 ----
+  addrOf(t: string): Addr | null { return parseIp(t) ?? parse6(t) }
+  srcOf(d: Device, a: Addr): Addr | null { return typeof a === 'number' ? this.srcFor(d, a) : this.v6.srcFor(d, a) }
+  sendTo(d: Device, src: Addr, dst: Addr, x: { tcp?: Seg; udp?: Udp }, len: number) { if (typeof dst === 'number') this.sendIp(d, { src: src as number, dst, ttl: isIos(d) ? 255 : 64, proto: x.tcp ? 6 : 17, df: !!x.tcp, len: len + 20, ...x }); else this.v6.send(d, { src: src as string, dst, hl: isIos(d) ? 255 : 64, nh: x.tcp ? 6 : 17, len, ...x }) }
+  /** Paket na 255.255.255.255, router ho ďalej nepustí */
+  broadcast(d: Device, i: Iface, src: number, udp: Udp) { this.send(d, i, { src: i.mac, dst: BCAST, type: 0x0800, len: udp.len + 38, ip: { src, dst: 0xffffffff, ttl: 255, proto: 17, id: ++this.s.seq & 0xffff, df: false, mf: false, off: 0, len: udp.len + 20, udp } }) }
+  /** Zavolá sa, keď na zdrojový port UDP príde Port alebo Host Unreachable. */
+  onUnreach(d: Device, port: number, f: () => void) { const k = `${d.id}|${port}`, un = this.v6.on(d.id, p => { if (p.icmp?.type === 1 && p.icmp.inner?.udp?.sp === port) f() }); this.ports.set(k, f); return () => { this.ports.delete(k); un() } }
+  reachAny(d: Device, a: Addr, tries = 4) { return typeof a === 'number' ? this.reach(d, a, tries) : this.v6.reach(d, a, tries) }
 
   // ---- merania ----
   /** Jeden ping bez výpisu. Vráti odpoveď alebo chybu, null pri vypršaní. */
@@ -188,22 +221,24 @@ export class Net {
 
 // ---- stavanie siete ----
 const OUI: Record<Kind, string> = { router: '70db98', switch: '0cd996', linux: '3cecef', cloud: '001a2b' }
-export interface IfSpec { ip?: string; speed?: Iface['speed']; duplex?: Iface['duplex']; mtu?: number; desc?: string; up?: boolean }
+export interface IfSpec { ip?: string; ip6?: string; dhcp?: boolean; speed?: Iface['speed']; duplex?: Iface['duplex']; mtu?: number; desc?: string; up?: boolean }
 /** Deterministický staviteľ: rovnaké volania dajú rovnaké MAC adresy. */
 export class Builder {
   s: NetState; k = 0
   constructor(seed: number, epoch = Date.UTC(2026, 11, 26, 7, 30)) { this.s = { devs: [], cables: [], t: 0, epoch, rng: (seed ^ 0x9e3779b9) >>> 0, seq: seed & 0xff } }
   private mac(k: Kind) { this.k++; return OUI[k] + ((this.s.rng + this.k * 0x1f35) & 0xffffff).toString(16).padStart(6, '0') }
-  private iface(k: Kind, name: string, max: Iface['max'], o: IfSpec = {}, x: Partial<Iface> = {}): Iface { const c = o.ip?.split('/'); return { name, mac: this.mac(k), up: o.up ?? true, l3: k !== 'switch', ip: c ? [{ a: IP(c[0]), p: +c[1] }] : [], speed: o.speed ?? 'auto', duplex: o.duplex ?? 'auto', max, mtu: o.mtu ?? 1500, desc: o.desc ?? '', proxyArp: false, c: zero(), ...x } }
-  private add(d: Partial<Device> & Pick<Device, 'id' | 'kind' | 'model' | 'host' | 'ifs'>) { const x: Device = { label: '', x: 0, y: 0, routes: [], gw: null, arpS: [], misc: [], startup: null, arp: [], macs: [], on: true, boot: 0, log: [], ...d }; this.s.devs.push(x); return x }
+  private iface(k: Kind, name: string, max: Iface['max'], o: IfSpec = {}, x: Partial<Iface> = {}): Iface { const c = o.ip?.split('/'); return { name, mac: this.mac(k), up: o.up ?? true, l3: k !== 'switch', ip: c ? [{ a: IP(c[0]), p: +c[1] }] : [], speed: o.speed ?? 'auto', duplex: o.duplex ?? 'auto', max, mtu: o.mtu ?? 1500, desc: o.desc ?? '', proxyArp: false, c: zero(), ip6: o.ip6 ? [{ a: ip6(o.ip6.split('/')[0]), p: +o.ip6.split('/')[1], how: 'static' }] : [], v6: k === 'linux', auto6: k === 'linux', dhcp: !!o.dhcp, ...x } }
+  private add(d: Partial<Device> & Pick<Device, 'id' | 'kind' | 'model' | 'host' | 'ifs'>) { const x: Device = { label: '', x: 0, y: 0, routes: [], gw: null, arpS: [], misc: [], startup: null, arp: [], macs: [], on: true, boot: 0, log: [], nd: [], routes6: [], svc: [], conns: [], leases: [], dhcpd: { pools: [], excl: [] }, dns: [], zone: [], fwd: null, ...d }; x.svc = defaultServices(x); this.s.devs.push(x); return x }
   router(id: string, host: string, ifs: Record<string, IfSpec>, routes: string[] = [], o: Partial<Device> = {}) {
     const names = ['GigabitEthernet0/0/0', 'GigabitEthernet0/0/1', 'GigabitEthernet0/1/0'], d = this.add({ id, kind: 'router', model: 'ISR4331', host, ifs: names.map(n => this.iface('router', n, 1000, ifs[shortIf(n)] ?? { up: false })), ...o }); d.routes = routes.map(r => { const [a, nh] = r.split(' '), [n, p] = a.split('/'); return { n: IP(n), p: +p, nh: IP(nh), ad: 1 } }); return d }
   switch(id: string, host: string, mgmt: { ip: string; gw: string } | null, desc: Record<string, string> = {}, o: Partial<Device> = {}) {
     const ifs = [...Array.from({ length: 24 }, (_, k) => this.iface('switch', `FastEthernet0/${k + 1}`, 100, { desc: desc[`Fa0/${k + 1}`] })), ...[1, 2].map(k => this.iface('switch', `GigabitEthernet0/${k}`, 1000, { desc: desc[`Gi0/${k}`] })), this.iface('switch', 'Vlan1', 1000, mgmt ? { ip: mgmt.ip } : { up: false }, { virt: true, l3: true })]
     return this.add({ id, kind: 'switch', model: 'WS-C2960-24TT-L', host, ifs, gw: mgmt ? IP(mgmt.gw) : null, ...o }) }
-  host(id: string, host: string, addr: string, gw: string | null, o: Partial<Device> & { nic?: string; spec?: IfSpec } = {}) { const { nic = 'eth0', spec, ...x } = o, d = this.add({ id, kind: 'linux', model: 'Workstation', host, ifs: [this.iface('linux', nic, 1000, { ip: addr, ...spec })], ...x }); if (gw) d.routes = [{ n: 0, p: 0, nh: IP(gw), dev: nic, ad: 0 }]; return d }
+  host(id: string, host: string, addr: string | undefined, gw: string | null, o: Partial<Device> & { nic?: string; spec?: IfSpec } = {}) { const { nic = 'eth0', spec, ...x } = o, d = this.add({ id, kind: 'linux', model: 'Workstation', host, ifs: [this.iface('linux', nic, 1000, { ip: addr, ...spec })], ...x }); if (gw) d.routes = [{ n: 0, p: 0, nh: IP(gw), dev: nic, ad: 0 }]; return d }
   cloud(id: string, host: string, addr: string, inside: string[], routes: string[], o: Partial<Device> = {}) { const d = this.add({ id, kind: 'cloud', model: 'Provider', host, ifs: [this.iface('cloud', 'wan0', 1000, { ip: addr }), ...inside.map((a, k) => this.iface('cloud', `net${k}`, 1000, { ip: a }, { virt: true }))], ...o }); d.routes = routes.map(r => { const [a, nh] = r.split(' '), [n, p] = a.split('/'); return { n: IP(n), p: +p, nh: IP(nh), ad: 1 } }); return d }
   cable(a: string, b: string) { const e = (x: string): End => { const [d, i] = x.split(':'), v = this.s.devs.find(q => q.id === d)!; const f = v.ifs.find(q => shortIf(q.name) === i || q.name === i); if (!f) throw new Error('no iface ' + x); return { d, i: f.name } }; const c: Cable = { id: 'c' + (this.s.cables.length + 1), a: e(a), b: e(b), plugged: true, noise: 0 }; this.s.cables.push(c); return c }
   done() { for (const d of this.s.devs) d.startup = cfgOf(d); return new Net(this.s) }
 }
+export const text = (a: Addr) => typeof a === 'number' ? str(a) : str6(a)
+export { on6 }
 export type { Icmp }

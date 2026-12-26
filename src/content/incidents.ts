@@ -5,12 +5,17 @@ import type { Device, Iface, NetState } from '../engine/types'
 import type { Priority } from '../game/types'
 import type { CauseId } from './causes'
 import { addrOf, docOf, S, TOPO, warm, type Doc, type Topo, type TopoId } from './topologies'
+import { MORE } from './incidents2'
+import { notesOf, prepare, type Prep } from './setup'
+import type { Addr } from '../engine/ip6'
+import { sshLogin } from '../engine/services'
 
 /** Krok opravy: príkazy v termináli zariadenia alebo zásah do kábla */
-export type Fix = { dev: string; lines: string[] } | { cable: string; op: 'plug' | 'new' }
+export type Fix = { dev: string; lines: string[]; /** odpovede na otázky príkazov, napríklad heslo */ answers?: string[] } | { cable: string; op: 'plug' | 'new' }
 export interface Fault { cause: CauseId; /** iné pomenovania, ktoré sú pri tejto poruche tiež správne */ accept?: CauseId[]; /** zariadenia, kde sa dá príčina nájsť alebo opraviť */ device: string[]; detail: string; gone: (n: Net) => boolean; fix: Fix[] }
-export interface Check { from: string; ip: number; what: string; mbps?: number }
-export interface Template { id: string; topo: TopoId[]; cause: CauseId; level: 1 | 2 | 3; prio: Priority; needs: string[]; title: string; text: (t: Topo) => string[]; impact: string; info: string[]; hints: [string, string]; make: (t: Topo, r: Rng) => Fault | Fault[]; extra?: (t: Topo) => Check[] }
+/** ip: ping, mbps: rýchlosť; to: ping cez IPv4 alebo IPv6, s port je to TCP spojenie, closed znamená, že port má byť zatvorený; name: najprv preklad cez DNS */
+export interface Check { from: string; ip?: number; to?: Addr; name?: string; port?: number; closed?: true; /** meno a heslo, s ktorými má prejsť prihlásenie cez SSH */ login?: [string, string]; what: string; mbps?: number }
+export interface Template { id: string; topo: TopoId[]; /** rozšírenia siete, napríklad IPv6 alebo DHCP */ prep?: Prep[]; cause: CauseId; level: 1 | 2 | 3; prio: Priority; needs: string[]; title: string; text: (t: Topo) => string[]; impact: string; info: string[]; hints: [string, string]; make: (t: Topo, r: Rng) => Fault | Fault[]; extra?: (t: Topo) => Check[] }
 export interface Scenario { template: Template; topo: Topo; seed: number; healthy: NetState; broken: NetState; doc: Doc; faults: Fault[]; checks: Check[]; text: string; reporter: string }
 
 // ---- pomôcky ----
@@ -89,19 +94,22 @@ export const TEMPLATES: Template[] = [
   { id: 'multi-user', topo: ALL, cause: 'cable', level: 3, prio: 'P3', needs: ['physical', 'gateway', 'linux', 'ios'], title: 'Problém sa po oprave nevyriešil', impact: 'Jeden používateľ nemôže pracovať.', info: ['Stanica sa presúvala a zároveň prenastavovala.', 'Príčin môže byť viac.'], text: t => [`${who(t)} po presune nemá sieť. Kolega už niečo skúšal, bez výsledku.`], hints: ['Po odstránení prvej poruchy testuj znova od začiatku.', 'Postupuj zdola: linka, adresa, gateway.'], make: t => [F.unplug(t, t.users[0]), F.gwMissing(t, t.users[0])] },
   { id: 'multi-server', topo: REM, cause: 'shutdown', level: 3, prio: 'P1', needs: ['lpm', 'routing', 'ios'], title: 'Výpadok po nočnej údržbe', impact: 'Nedostupné sú všetky interné služby.', info: ['Údržbu robili dvaja technici nezávisle od seba.', 'Príčin môže byť viac.'], text: t => [`Po nočnej údržbe nejde ${H(t, t.server)} ani ďalšie interné služby.`], hints: ['Oprava jednej poruchy nemusí stačiť.', 'Po každej zmene skontroluj show ip interface brief a show ip route.'], make: t => [F.rShut(t), F.rtHost(t)] },
 ]
+TEMPLATES.push(...MORE)
 export const template = (id: string) => TEMPLATES.find(t => t.id === id)!
 
 /** Zo šablóny a semienka postaví vždy ten istý incident. */
 export const build = (id: string, topo: TopoId, seed: number): Scenario => {
-  const T = template(id), t = TOPO[topo](seed), r = new Rng(seed ^ 0x51ed270b), n = t.net; warm(t); const healthy = structuredClone(n.s), doc = docOf(n), checks = checksOf(t).concat(T.extra?.(t) ?? []), f = T.make(t, r), faults = Array.isArray(f) ? f : [f]
+  const T = template(id), t = TOPO[topo](seed), r = new Rng(seed ^ 0x51ed270b), n = t.net; if (T.prep) prepare(t, T.prep, new Rng(seed ^ 0x2f6e2b1)); warm(t); const healthy = structuredClone(n.s), doc = { ...docOf(n), ...(T.prep ? { notes: notesOf(T.prep) } : {}) }, checks = checksOf(t).concat(T.extra?.(t) ?? []), f = T.make(t, r), faults = Array.isArray(f) ? f : [f]
   if (T.id !== 'unsaved') for (const d of n.s.devs) d.startup = cfgOf(d)
-  n.refresh(); for (const d of n.s.devs) if (d.kind === 'linux') { d.arp = []; for (const i of d.ifs) if (n.link(d, i).up) n.announce(d, i) } n.advance(500); for (const c of checks) { if (c.mbps) n.flow(n.dev(c.from), c.ip, 20); else n.echo(n.dev(c.from), c.ip, { wait: 1000 }) } n.advance(5000)
+  n.refresh(); for (const d of n.s.devs) if (d.kind === 'linux') { d.arp = []; for (const i of d.ifs) if (n.link(d, i).up) n.announce(d, i) } n.advance(500); for (const c of checks) { if (c.ip === undefined) test(n, c, true); else if (c.mbps) n.flow(n.dev(c.from), c.ip, 20); else n.echo(n.dev(c.from), c.ip, { wait: 1000 }) } n.advance(5000)
   return { template: T, topo: t, seed, healthy, broken: structuredClone(n.s), doc, faults, checks, text: r.pick(T.text(t)), reporter: who(t) }
 }
 /** Čo má v zdravej sieti fungovať: každá stanica a server na gateway, server a internet */
 export const checksOf = (t: Topo): Check[] => [...t.users, t.server, ...(t.peer ? [t.peer] : [])].flatMap(u => { const g = t.net.dev(u).routes[0].nh!, h = H(t, u); return [{ from: u, ip: g, what: `${h} na gateway` }, ...(u !== t.server ? [{ from: u, ip: addrOf(t.net, t.server), what: `${h} na ${H(t, t.server)}` }] : []), { from: u, ip: ip(t.internet), what: `${h} na internet` }] })
+/** Jedna kontrola inak než pingom na IPv4: IPv6, TCP port alebo meno */
+const test = (n: Net, c: Check, quick = false): boolean => { const d = n.dev(c.from), a = c.name ? n.svc.lookup(d, c.name) : c.to!; if (a === null) return false; if (!c.port) return quick ? !!n.v6.echo(d, a as string, { wait: 500 }) : n.reachAny(d, a); const r = n.tcp.probe(d, a, c.port, quick ? 500 : 8000); return c.closed ? r === 'refused' : r === 'ok' && (!c.login || sshLogin(n.s.devs.find(x => typeof a === 'number' ? n.own(x, a) : n.v6.own(x, a))!, ...c.login)) }
 /** Overenie na kópii siete, hráčovi sa nič nezmení. Vráti, čo stále nefunguje. */
-export const failing = (net: Net, checks: Check[]): Check[] => { const n = net.clone(); n.advance(70_000); for (const c of checks) n.reach(n.dev(c.from), c.ip, 2); return checks.filter(c => c.mbps ? (() => { const f = n.flow(n.dev(c.from), c.ip, 1); return f.why !== 'ok' || f.mbps < c.mbps! })() : !n.reach(n.dev(c.from), c.ip)) }
+export const failing = (net: Net, checks: Check[]): Check[] => { const n = net.clone(); n.advance(70_000); for (const c of checks) if (c.ip !== undefined) n.reach(n.dev(c.from), c.ip, 2); return checks.filter(c => c.ip === undefined ? !test(n, c) : c.mbps ? (() => { const f = n.flow(n.dev(c.from), c.ip, 1); return f.why !== 'ok' || f.mbps < c.mbps! })() : !n.reach(n.dev(c.from), c.ip)) }
 /** Nestálosť pri duplicitnej adrese sa nedá zachytiť jedným pingom, preto sa kontroluje aj samotná porucha. */
 export const cleared = (net: Net, s: Scenario) => s.faults.every(f => f.gone(net))
 

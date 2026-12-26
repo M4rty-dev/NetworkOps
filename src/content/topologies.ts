@@ -1,6 +1,8 @@
 import { str } from '../engine/ip'
 import { Builder, shortIf, type Net } from '../engine/net'
+import { str6 } from '../engine/ip6'
 import { Rng } from '../engine/rng'
+import type { Device, Iface } from '../engine/types'
 
 export type TopoId = 'office' | 'two' | 'branch' | 'home'
 /** Zdravá sieť a úlohy zariadení v nej. Poruchy pracujú s úlohami, nie s konkrétnymi názvami. */
@@ -65,9 +67,12 @@ export const S = (net: Net, id: string) => str(addrOf(net, id))
 export const warm = (t: Topo) => { const { net } = t, srv = addrOf(net, t.server); for (const u of [...t.users, t.server, ...(t.peer ? [t.peer] : [])]) { const d = net.dev(u); net.echo(d, srv, { wait: 1500 }); net.echo(d, srv, { wait: 1500 }); net.echo(d, d.routes[0]?.nh ?? srv, { wait: 1500 }); net.flow(d, srv, 2) } net.advance(60_000) }
 
 /** Dokumentácia zdravej siete: to, čo by mal mať správca k dispozícii. */
-export interface Doc { devices: { host: string; role: string; ifn: string; ip: string; gw: string }[]; cables: { a: string; b: string }[]; routes: { host: string; to: string; via: string }[] }
+export interface Doc { devices: { host: string; role: string; ifn: string; ip: string; gw: string; ip6?: string }[]; cables: { a: string; b: string }[]; routes: { host: string; to: string; via: string }[]; /** doplňujúce údaje pre správcu, napríklad prihlásenie */ notes?: string[] }
+const v6doc = (d: Device, i: Iface) => { const a = i.ip6.find(x => x.how === 'static' || x.how === 'eui'); return a ? { ip6: `${str6(a.a)}/${a.p}` } : d.kind === 'linux' && i.ip6.some(x => x.how === 'slaac') ? { ip6: 'SLAAC' } : {} }
 export const docOf = (net: Net): Doc => ({
-  devices: net.s.devs.flatMap(d => d.ifs.filter(i => i.ip.length && !(d.kind === 'cloud' && i.virt)).map(i => ({ host: d.host, role: d.label, ifn: shortIf(i.name), ip: `${str(i.ip[0].a)}/${i.ip[0].p}`, gw: d.gw !== null ? str(d.gw) : d.kind === 'linux' && d.routes[0]?.nh !== undefined ? str(d.routes[0].nh) : '' }))),
+  devices: net.s.devs.flatMap(d => d.ifs.filter(i => (i.ip.length || i.ip6.some(a => a.how === 'static')) && !(d.kind === 'cloud' && i.virt)).map(i => ({ host: d.host, role: d.label, ifn: shortIf(i.name), ip: i.dhcp ? 'DHCP' : i.ip[0] ? `${str(i.ip[0].a)}/${i.ip[0].p}` : '', gw: i.dhcp ? 'DHCP' : d.gw !== null ? str(d.gw) : d.kind === 'linux' && d.routes[0]?.nh !== undefined ? str(d.routes[0].nh) : '', ...v6doc(d, i) }))),
   cables: net.s.cables.map(c => ({ a: `${net.dev(c.a.d).host} ${shortIf(c.a.i)}`, b: `${net.dev(c.b.d).host} ${shortIf(c.b.i)}` })),
-  routes: net.s.devs.filter(d => d.kind === 'router').flatMap(d => d.routes.map(r => ({ host: d.host, to: `${str(r.n)}/${r.p}`, via: str(r.nh!) }))),
+  routes: net.s.devs.filter(d => d.kind === 'router').flatMap(d => [...d.routes.map(r => ({ host: d.host, to: `${str(r.n)}/${r.p}`, via: r.nh !== undefined ? str(r.nh) : r.dev! })), ...d.routes6.filter(r => r.ra === undefined).map(r => ({ host: d.host, to: `${str6(r.n)}/${r.p}`, via: r.nh ? str6(r.nh) : r.dev! }))]),
 })
+/** Homelab na cvičenie príkazov, navyše s Windows stanicou v LAN1 */
+export const practiceNet = (seed: number): Topo => { const t = home(seed), b = new Builder(seed); b.s = t.net.s; b.k = 500; b.host('w0', 'pc-win', '10.10.10.51/24', '10.10.10.1', { x: 520, y: 430, label: 'Windows', model: 'Workstation Windows', os: 'win' }); b.cable('w0:eth0', 'sw1:Fa0/2'); const s = b.s.devs.find(d => d.id === 'srv')!; s.zone = [{ name: 'firma.example', type: 'NS', value: 'srv-infra-01.firma.example' }, { name: 'srv-infra-01.firma.example', type: 'A', value: '10.10.20.50' }, { name: 'intranet.firma.example', type: 'CNAME', value: 'srv-infra-01.firma.example' }]; return { ...t, net: b.done() } }
