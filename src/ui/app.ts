@@ -7,7 +7,7 @@ import type { Closing, PlayMode, Profile, Result, Ticket } from '../game/types'
 import { build, TEMPLATES, type Scenario } from '../content/incidents'
 import { TOPO, warm } from '../content/topologies'
 import type { NetState } from '../engine/types'
-import { beep, desktop, disk } from './disk'
+import { beep, desktop, disk, failed } from './disk'
 import { Session } from './session'
 import { setTermFont } from './term'
 
@@ -71,5 +71,6 @@ class App {
   async backup() { if (!desktop) return; this.save(); await desktop.saveBackup(JSON.stringify(this.p)); this.say('Záloha je uložená.') }
 }
 export const app = new App()
+failed.say = t => app.say(t)
 export const useApp = () => { const [, f] = useReducer((x: number) => x + 1, 0); useEffect(() => app.subscribe(f), []); return app }
 if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') (window as unknown as { app: App }).app = app
