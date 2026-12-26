@@ -60,6 +60,7 @@ export class Net {
       if (isIos(d) && d.on) { if (!i.up) this.log(d, `%LINK-5-CHANGED: Interface ${i.name}, changed state to administratively down`); else this.log(d, `%LINK-3-UPDOWN: Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`); this.log(d, `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`) }
       if (!l.up) { d.macs = d.macs.filter(m => m.port !== i.name); d.arp = d.arp.filter(a => a.ifn !== i.name) } else if (i.l3) this.announce(d, i)
     }
+    for (const d of this.s.devs) if (isIos(d)) for (const i of d.ifs) { const k = 'dx' + d.id + i.name, l = this.link(d, i), p = l.mismatch ? this.peer(d, i) : null, bad = !!p && isIos(p.d); if (bad && !this.last.get(k)) this.log(d, `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${l.dup === 'full' ? 'not ' : ''}half duplex), with ${p!.d.host} ${p!.i.name} (${l.dup === 'full' ? '' : 'not '}half duplex).`); this.last.set(k, bad) }
     this.chgFn.forEach(f => f())
   }
   announce(d: Device, i: Iface) { for (const a of i.ip) this.at(5, () => this.sendArp(d, i, { op: 1, smac: i.mac, sip: a.a, tmac: '0'.repeat(12), tip: a.a }, BCAST)) }
@@ -110,7 +111,7 @@ export class Net {
   /** Nájde MAC adresu next hopu. Cisco prvý paket pri neznámej adrese zahodí, Linux ho nechá čakať. */
   private l2(d: Device, i: Iface, nh: number, p: Ip) {
     const st = d.arpS.find(x => x.ip === nh), e = d.arp.find(x => x.ip === nh && x.ifn === i.name), mac = st?.mac ?? (e?.st === 'ok' && (!isIos(d) || this.s.t - e.t < ARP_IOS) ? e.mac : null)
-    if (mac) { this.send(d, i, { src: i.mac, dst: mac, type: 0x0800, len: Math.max(64, p.len + 18), ip: p }); if (e && d.kind === 'linux' && this.s.t - e.t > 60_000 && !st) { e.t = this.s.t; this.ask(d, i, nh) } return }
+    if (mac) { this.send(d, i, { src: i.mac, dst: mac, type: 0x0800, len: Math.max(64, p.len + 18), ip: p }); if (e && d.kind === 'linux' && this.s.t - e.t > 60_000 && !st) { e.t = this.s.t - 1000; this.ask(d, i, nh) } return }
     if (isIos(d)) { if (!e) d.arp.push({ ip: nh, mac: '', ifn: i.name, t: this.s.t, st: 'wait' }); this.ask(d, i, nh); return }
     const k = `${d.id}|${i.name}|${nh}`, w = this.wait.get(k); if (w) { if (w.length < 3) w.push(p); return } this.wait.set(k, [p])
     const x = e ?? { ip: nh, mac: '', ifn: i.name, t: this.s.t, st: 'wait' as const }; if (!e) d.arp.push(x); x.st = 'wait'; this.ask(d, i, nh)
