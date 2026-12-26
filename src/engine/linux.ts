@@ -24,11 +24,19 @@ export class Linux implements Shell {
     if (t[0] === 'sudo') { t = t.slice(1); if (t[0] === '-i' || t[0] === 'su') { this.root = true; return } if (!t.length) { yield 'usage: sudo command\n'; return } sudo = true }
     this.out = ''; let kind: CmdKind = 'other', ok = true; const [c, ...a] = t
     const g = ({ ip: () => this.ip(a, sudo), ping: () => this.ping(a, sudo), traceroute: () => this.trace(a), ethtool: () => this.ethtool(a, sudo), iperf3: () => this.iperf(a), tcpdump: () => this.dump(a, sudo), reboot: () => this.reboot(sudo) } as Record<string, () => Gen>)[c]
-    if (g) { const it = g(); let v = ''; for (;;) { const n = it.next(v); if (n.done) break; if (typeof n.value === 'string') this.out += n.value; v = (yield n.value) as string } kind = ['ping', 'traceroute', 'iperf3'].includes(c) ? 'test' : c === 'reboot' || (c === 'ip' && a.some(x => ['add', 'del', 'delete', 'set', 'flush', 'replace'].includes(x))) || (c === 'ethtool' && a[0] === '-s') ? 'config' : 'diag'; ok = !/^(Error|RTNETLINK|Usage|Cannot|ping:|Command line|Object|tcpdump:|Netlink|netlink)/m.test(this.out) && !/, 0 received|unable to connect| 0\.00 Mbits\/sec +\d+ +sender/.test(this.out) }
+    if (g) {
+      kind = ['ping', 'traceroute', 'iperf3'].includes(c) ? 'test' : c === 'reboot' || (c === 'ip' && a.some(x => ['add', 'del', 'delete', 'set', 'flush', 'replace'].includes(x))) || (c === 'ethtool' && a[0] === '-s') ? 'config' : 'diag'
+      const it = g(); let v = '', done = false; this.sum = ''
+      try { for (;;) { const n = it.next(v); if (n.done) break; if (typeof n.value === 'string') this.out += n.value; v = (yield n.value) as string } done = true } finally { if (!done) { it.return(); this.out += this.sum } ok = !/^(Error|RTNETLINK|Usage|Cannot|ping:|Command line|Object|tcpdump:|Netlink|netlink)/m.test(this.out) && !/, 0 received|unable to connect| 0\.00 Mbits\/sec +\d+ +sender/.test(this.out); if (!done) this.note(t, s, kind, ok) }
+    }
     else if (c === 'hostname') yield this.d.host + '\n'; else if (c === 'whoami') yield (sudo ? 'root' : this.user) + '\n'; else if (c === 'history') yield this.history.map((x, i) => lpad(i + 1, 5) + '  ' + x).join('\n') + '\n'; else if (c === 'exit') { if (this.root) this.root = false; else yield 'logout\n' }
     else if (c === 'help') yield 'Simulované príkazy: ' + CMDS.filter(x => !LATER[x]).join(', ') + '\nZmeny v sieti potrebujú sudo. Zmeny cez ip platia do reštartu.\n'
     else if (LATER[c]) { ok = false; yield `${c}: simulátor zatiaľ nepodporuje (${LATER[c]})\n` } else { ok = false; yield `${c}: command not found\n` }
-    const LONG: Record<string, string[]> = { ip: ['addr', 'link', 'route', 'neigh'] }, words = t.filter(x => !/^-(br|4|n)$/.test(x)); if (c === 'ip' && words[1]) words[1] = LONG.ip.find(x => x.startsWith(words[1]) || words[1].startsWith(x)) ?? words[1]
+    this.note(t, s, kind, ok)
+  }
+  /** Záznam o príkaze, zavolá sa aj po prerušení cez Ctrl+C */
+  private note(t: string[], s: string, kind: CmdKind, ok: boolean) {
+    const LONG: Record<string, string[]> = { ip: ['addr', 'link', 'route', 'neigh'] }, words = t.filter(x => !/^-(br|4|n)$/.test(x)); if (t[0] === 'ip' && words[1]) words[1] = LONG.ip.find(x => x.startsWith(words[1]) || words[1].startsWith(x)) ?? words[1]
     this.ran({ dev: this.id, host: this.d.host, line: s, cmd: words.join(' '), kind, ok, mode: 'shell' })
   }
   private nic(n?: string) { return n ? this.d.ifs.find(i => i.name === n) : undefined }

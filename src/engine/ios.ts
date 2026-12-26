@@ -70,7 +70,7 @@ export class Ios implements Shell {
     }
     const c = r!.cand.find(c => c.p.length === r!.i || r!.done); if (!c) { rec('other', false); yield '% Incomplete command.\n\n'; return }
     const out = c.run(r!.args); let failed = false
-    if (typeof out === 'string') { failed = /^%/.test(out); if (out) yield pipe ? this.filter(out, pipe[1], pipe[2]) : c.kind === 'diag' ? { page: out } : out } else if (out) { let v = '', seen = ''; for (;;) { const n = out.next(v); if (n.done) break; if (typeof n.value === 'string') seen += n.value; v = (yield n.value) as string } if (/Success rate is 0 percent|^%/m.test(seen)) failed = true }
+    if (typeof out === 'string') { failed = /^%/.test(out); if (out) yield pipe ? this.filter(out, pipe[1], pipe[2]) : c.kind === 'diag' ? { page: out } : out } else if (out) { let v = '', seen = '', done = false; try { for (;;) { const n = out.next(v); if (n.done) break; if (typeof n.value === 'string') seen += n.value; v = (yield n.value) as string } done = true } finally { if (!done) { out.return(); rec(c.kind, /!/.test(seen), c.p.join(' ')) } } if (/Success rate is 0 percent|^%/m.test(seen)) failed = true }
     const q = [...r!.args]; rec(c.kind, !failed, c.p.map(w => this.isLit(w) ? w : q.shift() ?? w).join(' '))
   }
   private filter(o: string, how: string, what: string) {
