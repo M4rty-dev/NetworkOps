@@ -47,13 +47,13 @@ export class Services {
     this.query(d, d.fwd, n, type, r => 'fail' in r ? cb({ rcode: 'SERVFAIL', ans: [], aa: false }) : cb({ rcode: r.rcode, ans: [...ans, ...r.ans], aa: false }))
   }
   /** Jedna otázka jednému serveru, najviac tri pokusy */
-  query(d: Device, server: Addr, q: string, type: RecType, cb: (r: Answer) => void, wait = 5000, tries = 2) {
+  query(d: Device, server: Addr, q: string, type: RecType, cb: (r: Answer) => void, wait = 5000, tries = 3) {
     const src = this.net.srcOf(d, server); if (src === null) { cb({ fail: 'unreachable', server }); return } const id = ++this.net.s.seq & 0xffff, sp = 40000 + id % 20000, t0 = this.net.s.t; let done = false; const fin = (r: Answer) => { if (done) return; done = true; this.ask.delete(id); un(); cb(r) }
     const un = this.net.onUnreach(d, sp, () => fin({ fail: 'refused', server })); this.ask.set(id, r => fin({ rcode: r!.rcode!, ans: r!.ans ?? [], aa: !!r!.aa, server, ms: this.net.s.t - t0 }))
     const go = (k: number) => { if (done) return; if (k >= tries) { fin({ fail: 'timeout', server }); return } this.net.sendTo(d, src, server, { udp: { sp, dp: 53, len: 28 + q.length, dns: { id, q, type, reply: false } } }, 28 + q.length); this.net.at(wait, () => go(k + 1)) }; go(0)
   }
   /** Preklad mena cez nastavené servery. Druhý server sa pýta iba vtedy, keď prvý neodpovie. */
-  resolve(d: Device, name: string, type: RecType, cb: (r: Answer) => void) { const L = d.dns.map(x => x.a), go = (k: number) => { if (k >= L.length) { cb({ fail: 'noserver' }); return } this.query(d, L[k], name.toLowerCase().replace(/\.$/, ''), type, r => 'fail' in r && k + 1 < L.length ? go(k + 1) : cb(r), 2500, 2) }; go(0) }
+  resolve(d: Device, name: string, type: RecType, cb: (r: Answer) => void) { const L = d.dns.map(x => x.a), go = (k: number) => { if (k >= L.length) { cb({ fail: 'noserver' }); return } this.query(d, L[k], name.toLowerCase().replace(/\.$/, ''), type, r => 'fail' in r && k + 1 < L.length ? go(k + 1) : cb(r), 2500, 3) }; go(0) }
   /** Synchrónny preklad na kontroly riešenia */
   lookup(d: Device, name: string, type: 'A' | 'AAAA' = 'A'): Addr | null { let r: Answer | null = null; this.resolve(d, name, type, x => { r = x }); this.net.until(() => r !== null, 12_000); const x = r as Answer | null, a = x && !('fail' in x) ? x.ans.find(y => y.type === type) : undefined; return a ? this.net.addrOf(a.value) : null }
 
