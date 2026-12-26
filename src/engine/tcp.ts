@@ -11,6 +11,8 @@ const WIN = 64240, MSS = 1440, key = (d: string, la: Addr, lp: number, ra: Addr,
 export class Tcp {
   private s = new Map<string, Sock>()
   constructor(private net: Net) { for (const d of net.s.devs) d.conns = [] }
+  /** Pozná zariadenie toto spojenie? */
+  has(d: Device, la: Addr, lp: number, ra: Addr, rp: number) { return this.s.has(key(d.id, la, lp, ra, rp)) }
   private emit(s: Sock, f: string, text = '') {
     const len = f.includes('P') ? text.length : 0, g: Seg = { sp: s.c.lp, dp: s.c.rp, seq: s.snd, ack: f === 'S' ? 0 : s.rcv, f, win: WIN, len, ...(len ? { data: text } : {}) }; s.snd = (s.snd + len + (/[SF]/.test(f) ? 1 : 0)) >>> 0
     if (len || /[SF]/.test(f)) { s.un = g; s.tries = 0; s.at = this.net.s.t; this.timer(s) } this.out(s.d, s.c.la, s.c.ra, g)

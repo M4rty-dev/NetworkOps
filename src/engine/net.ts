@@ -4,10 +4,18 @@ import { defaultServices, Services } from './services'
 import { Tcp } from './tcp'
 import { Dhcp6 } from './dhcp6'
 import { Fhrp } from './fhrp'
-import { has, isL3, L2, sortCfg, val, type Port } from './l2'
+import { chan, has, isL3, L2, sortCfg, val, type Port } from './l2'
 import { cdpIf, parentOf, shortIf } from './names'
+import type { Ace } from './acl'
 import type { Arp, Cable, Captured, Counters, DevCfg, Device, End, Frame, Hop, Icmp, Iface, Ip, Kind, LinkInfo, NetState, RibRoute, Tcp as Seg, Udp, Wl } from './types'
 import { on6, V6 } from './v6'
+import { check4 } from './acl'
+import { allowed } from './host'
+import { Mgmt } from './mgmt'
+import { Nat } from './nat'
+import { Ospf } from './ospf'
+import { Qos } from './qos'
+import { Vpn } from './vpn'
 import { Wlan } from './wlan'
 
 export const zero = (): Counters => ({ inP: 0, inB: 0, outP: 0, outB: 0, bc: 0, crc: 0, runts: 0, giants: 0, inErr: 0, coll: 0, late: 0, outErr: 0 })
@@ -33,7 +41,11 @@ export const upgrade = (s: NetState): NetState => {
 }
 
 /** Rozhrania, ktoré vznikajú príkazom a po reštarte bez konfigurácie zmiznú */
-const made = (n: string) => /^(Loopback|Port-channel)|\.\d+$|^Vlan(?!1$)/.test(n)
+const made = (n: string) => /^(Loopback|Port-channel|Tunnel)|\.\d+$|^Vlan(?!1$)/.test(n)
+/** VRF, do ktorej rozhranie patrí */
+export const vrfOf = (i: Iface) => val(i.cfg, 'vrf forwarding')
+/** Názov ACL na rozhraní pre daný smer */
+export const groupOf = (i: Iface, dir: 'in' | 'out') => i.cfg.find(x => x.startsWith('ip access-group ') && x.endsWith(' ' + dir))?.split(' ')[2]
 type IcmpFn = (p: Ip, t: number) => void
 interface Ev { t: number; n: number; f: () => void }
 const ARP_IOS = 4 * 36e5, MAC_AGE = 3e5
@@ -45,11 +57,12 @@ const ARP_IOS = 4 * 36e5, MAC_AGE = 3e5
 export class Net {
   private q: Ev[] = []; private n = 0; private wait = new Map<string, Ip[]>(); private last = new Map<string, boolean>(); private frag = new Map<string, number>(); private unreach = new Map<string, number>()
   private icmpFn = new Map<string, Set<IcmpFn>>(); private capFn = new Set<(c: Captured) => void>(); private logFn = new Set<(d: Device, m: string) => void>(); private chgFn = new Set<() => void>(); private capN = 0
-  readonly v6: V6; readonly tcp: Tcp; readonly svc: Services; readonly l2: L2; readonly fhrp: Fhrp; readonly wlan: Wlan; readonly dhcp6: Dhcp6; /** poradie zmeny, podľa neho L2 pozná neplatný výpočet */ ver = 0; ready = false; /** zariadenia, ktorým sa práve zmenila vlastná linka */ near = new Set<string>(); private ports = new Map<string, () => void>()
-  constructor(public s: NetState) { upgrade(s); this.l2 = new L2(this); this.fhrp = new Fhrp(this); this.wlan = new Wlan(this); this.dhcp6 = new Dhcp6(this); this.wlan.update(); this.v6 = new V6(this); this.tcp = new Tcp(this); this.svc = new Services(this); for (const d of s.devs) for (const i of d.ifs) if (i.dhcp && !i.ip.length && this.link(d, i).up) this.svc.start(d, i); for (const d of s.devs) for (const i of d.ifs) this.last.set(d.id + i.name, this.link(d, i).up); this.l2.settle(); this.ready = true }
+  readonly v6: V6; readonly tcp: Tcp; readonly svc: Services; readonly l2: L2; readonly fhrp: Fhrp; readonly wlan: Wlan; readonly dhcp6: Dhcp6; readonly ospf: Ospf; readonly nat: Nat; readonly vpn: Vpn; readonly qos: Qos; readonly mgmt: Mgmt; /** poradie zmeny, podľa neho L2 pozná neplatný výpočet */ ver = 0; /** poradie zmeny, ktorá mohla ovplyvniť smerovaciu tabuľku */ rv = 0; ready = false; /** zariadenia, ktorým sa práve zmenila vlastná linka */ near = new Set<string>(); private ports = new Map<string, () => void>()
+  constructor(public s: NetState) { upgrade(s); this.l2 = new L2(this); this.fhrp = new Fhrp(this); this.wlan = new Wlan(this); this.dhcp6 = new Dhcp6(this); this.nat = new Nat(this); this.vpn = new Vpn(this); this.qos = new Qos(this); this.mgmt = new Mgmt(this); this.wlan.update(); this.v6 = new V6(this); this.tcp = new Tcp(this); this.svc = new Services(this); this.ospf = new Ospf(this); for (const d of s.devs) for (const i of d.ifs) if (i.dhcp && !i.ip.length && this.link(d, i).up) this.svc.start(d, i); for (const d of s.devs) for (const i of d.ifs) this.last.set(d.id + i.name, this.link(d, i).up); this.l2.settle(); this.ready = true }
 
   // ---- pomocné ----
-  dev(id: string) { return this.s.devs.find(d => d.id === id)! }
+  dev(id: string) { const x = this.byId.get(id); if (x && this.s.devs.includes(x)) return x; this.byId = new Map(this.s.devs.map(d => [d.id, d])); return this.byId.get(id)! }
+  private byId = new Map<string, Device>()
   ifc(d: Device, name: string) { return d.ifs.find(i => i.name === name) }
   rnd() { let t = (this.s.rng = (this.s.rng + 0x6d2b79f5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
   now() { return this.s.epoch + this.s.t }
@@ -63,17 +76,18 @@ export class Net {
   onCapture(f: (c: Captured) => void) { if (!this.capFn.size) { const go = () => { if (!this.capFn.size) return; this.l2.hello((d, i, x) => this.tx(d, i, x)); this.at(2000, go) }; this.at(500, go) } this.capFn.add(f); return () => { this.capFn.delete(f) } }
   onLog(f: (d: Device, m: string) => void) { this.logFn.add(f); return () => { this.logFn.delete(f) } }
   onChange(f: () => void) { this.chgFn.add(f); return () => { this.chgFn.delete(f) } }
-  log(d: Device, m: string) { d.log.push({ t: this.s.t, m }); if (d.log.length > 200) d.log.shift(); this.logFn.forEach(f => f(d, m)) }
+  log(d: Device, m: string) { d.log.push({ t: this.s.t, m, ...(d.clk?.off ? { o: d.clk.off } : {}) }); if (d.log.length > 200) d.log.shift(); this.logFn.forEach(f => f(d, m)); this.mgmt.syslog(d, m) }
 
   // ---- fyzická vrstva ----
-  cableAt(d: Device, i: Iface): Cable | undefined { return this.s.cables.find(c => (c.a.d === d.id && c.a.i === i.name) || (c.b.d === d.id && c.b.i === i.name)) }
+  cableAt(d: Device, i: Iface): Cable | undefined { const C = this.s.cables; if (this.cabN !== C.length || this.cabL !== C) { this.cabN = C.length; this.cabL = C; this.cab.clear(); for (const c of C) { this.cab.set(c.a.d + '|' + c.a.i, c); this.cab.set(c.b.d + '|' + c.b.i, c) } } return this.cab.get(d.id + '|' + i.name) }
+  private cab = new Map<string, Cable>(); private cabN = -1; private cabL: Cable[] | null = null; private ribs = new Map<string, RibRoute[]>(); private ribV = -1
   peer(d: Device, i: Iface): { d: Device; i: Iface; c: Cable } | null { if (i.wifi) return this.wlan.peer(d, i); const c = this.cableAt(d, i); if (!c) return null; const e: End = c.a.d === d.id && c.a.i === i.name ? c.b : c.a, p = this.dev(e.d); return { d: p, i: this.ifc(p, e.i)!, c } }
   /** Autonegotiation: ak má jedna strana duplex nastavený napevno, prestane vyjednávať. Druhá zistí iba rýchlosť a pri 10/100 zostane na half duplexe. */
   link(d: Device, i: Iface): LinkInfo {
     const off = (why: LinkInfo['why']): LinkInfo => ({ up: false, speed: i.max, dup: i.duplex === 'half' ? 'half' : 'full', mismatch: false, why })
     if (!d.on) return off('off'); if (!i.up) return off('admin'); if (i.err) return off('err')
     if (i.wifi) return i.wifi.as ? { ...off('ok'), up: true, speed: 100 } : off('radio')
-    if (i.virt) { const par = parentOf(i.name), v = i.name.startsWith('Vlan') && d.kind === 'switch' ? +i.name.slice(4) : 0; if (par) { const x = this.ifc(d, par), l = x && this.link(d, x); return !l?.up ? off(l?.why ?? 'off') : { ...l, mismatch: false } } if (v) return this.l2.alive(d, v) ? { ...off('ok'), up: true } : off('peer'); if (i.name.startsWith('Port-channel')) { const p = this.l2.port(d, i); return p?.up ? { ...off('ok'), up: true, speed: Math.min(1000, p.mbps) as 1000 } : off('peer') } return { ...off('ok'), up: true } }
+    if (i.virt) { const par = parentOf(i.name), v = i.name.startsWith('Vlan') && d.kind === 'switch' ? +i.name.slice(4) : 0; if (par) { const x = this.ifc(d, par), l = x && this.link(d, x); return !l?.up ? off(l?.why ?? 'off') : { ...l, mismatch: false } } if (v) return this.l2.alive(d, v) ? { ...off('ok'), up: true } : off('peer'); if (i.name.startsWith('Tunnel')) return this.vpn.up(d, i) ? { ...off('ok'), up: true } : off('peer'); if (i.name.startsWith('Port-channel') && i.l3) { const M = this.l2.bundle(d, i); return M.length ? { ...off('ok'), up: true, speed: 1000 } : off('peer') } if (i.name.startsWith('Port-channel')) { const p = this.l2.port(d, i); return p?.up ? { ...off('ok'), up: true, speed: Math.min(1000, p.mbps) as 1000 } : off('peer') } return { ...off('ok'), up: true } }
     const p = this.peer(d, i); if (!p || !p.c.plugged) return off('nocable'); if (!p.i.up || p.i.err || !p.d.on) return off('peer')
     const side = (a: Iface, b: Iface) => { const sp = a.speed !== 'auto' ? a.speed : b.speed !== 'auto' ? b.speed : Math.min(a.max, b.max) as 10 | 100 | 1000; return { sp, du: a.duplex !== 'auto' ? a.duplex : b.duplex === 'auto' || sp === 1000 ? 'full' as const : 'half' as const } }
     const m = side(i, p.i), o = side(p.i, i); if (m.sp !== o.sp || m.sp > i.max || m.sp > p.i.max) return off('speed')
@@ -81,26 +95,26 @@ export class Net {
   }
   /** Po každej zmene konfigurácie alebo kábla: hlásenia o linkách, zmazanie záznamov na spadnutých portoch, gratuitous ARP. */
   refresh() {
-    this.ver++; this.wlan.update(); this.near = new Set(this.s.devs.filter(d => d.kind === 'switch' && d.ifs.some(i => !i.virt && this.last.get(d.id + i.name) !== this.link(d, i).up)).map(d => d.id)); for (let k = 0; k < 4 && this.l2.settle(); k++) this.ver++
+    this.ver++; this.rv++; this.wlan.update(); this.near = new Set(this.s.devs.filter(d => d.kind === 'switch' && d.ifs.some(i => !i.virt && this.last.get(d.id + i.name) !== this.link(d, i).up)).map(d => d.id)); for (let k = 0; k < 4 && this.l2.settle(); k++) this.ver++
     for (const d of this.s.devs) for (const i of d.ifs) {
       const k = d.id + i.name, was = this.last.get(k), l = this.link(d, i); if (was === l.up) continue; this.last.set(k, l.up)
-      if (isIos(d) && d.on) { if (!i.up) this.log(d, `%LINK-5-CHANGED: Interface ${i.name}, changed state to administratively down`); else if (!parentOf(i.name) && !i.name.startsWith('Vlan')) this.log(d, `%LINK-3-UPDOWN: Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`); this.log(d, `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`) }
+      if (isIos(d) && d.on) { if (!i.up) this.log(d, `%LINK-5-CHANGED: Interface ${i.name}, changed state to administratively down`); else if (!parentOf(i.name) && !/^(Vlan|Tunnel)/.test(i.name)) this.log(d, `%LINK-3-UPDOWN: Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`); this.log(d, `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${i.name}, changed state to ${l.up ? 'up' : 'down'}`) }
       if (!l.up) { d.macs = d.macs.filter(m => m.port !== i.name); d.arp = d.arp.filter(a => a.ifn !== i.name); this.fhrp.down(d, i); if (i.l3) { this.v6.down(d, i); if (i.dhcp) this.svc.forget(d, i) } } else if (i.l3) { this.fhrp.up(d, i); this.announce(d, i); this.v6.up(d, i); if (i.dhcp) this.svc.start(d, i) }
     }
-    this.fhrp.sync(); this.l2.recover(); for (const d of this.s.devs) if (isIos(d)) for (const i of d.ifs) { const k = 'dx' + d.id + i.name, l = this.link(d, i), p = l.mismatch ? this.peer(d, i) : null, bad = !!p && isIos(p.d); if (bad && !this.last.get(k)) this.log(d, `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${l.dup === 'full' ? 'not ' : ''}half duplex), with ${p!.d.host} ${p!.i.name} (${l.dup === 'full' ? '' : 'not '}half duplex).`); this.last.set(k, bad) }
+    this.fhrp.sync(); this.ospf.sync(); this.mgmt.sync(); this.l2.recover(); for (const d of this.s.devs) if (isIos(d)) for (const i of d.ifs) { const k = 'dx' + d.id + i.name, l = this.link(d, i), p = l.mismatch ? this.peer(d, i) : null, bad = !!p && isIos(p.d); if (bad && !this.last.get(k)) this.log(d, `%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${i.name} (${l.dup === 'full' ? 'not ' : ''}half duplex), with ${p!.d.host} ${p!.i.name} (${l.dup === 'full' ? '' : 'not '}half duplex).`); this.last.set(k, bad) }
     this.chgFn.forEach(f => f())
   }
   /** Oznámi zmenu, ktorú si zariadenie urobilo samo, napríklad pri DHCP. */
-  touched() { this.chgFn.forEach(f => f()) }
+  touched() { this.rv++; this.chgFn.forEach(f => f()) }
   announce(d: Device, i: Iface) { for (const a of i.ip) if (!i.ip.some(x => x.p === 32 && x === a)) this.at(5, () => this.sendArp(d, i, { op: 1, smac: i.mac, sip: a.a, tmac: '0'.repeat(12), tip: a.a }, BCAST)) }
   plug(id: string, on: boolean) { this.s.cables.find(c => c.id === id)!.plugged = on; this.refresh() }
   newCable(id: string) { const c = this.s.cables.find(c => c.id === id)!; c.plugged = false; this.refresh(); c.noise = 0; c.plugged = true; this.refresh() }
-  apply(d: Device, c: DevCfg) { const x = structuredClone(c); d.host = x.host; d.routes = x.routes; d.gw = x.gw; d.arpS = x.arpS; d.misc = x.misc; d.routes6 = x.routes6; d.dns = x.dns.map(a => ({ a })); d.dhcpd = x.dhcpd; d.ifs = d.ifs.filter(i => !made(i.name) || x.ifs.some(y => y.name === i.name)); for (const y of x.ifs) if (made(y.name) && !this.ifc(d, y.name)) this.virtual(d, y.name); for (const i of d.ifs) Object.assign(i, x.ifs.find(y => y.name === i.name)); if (d.kind === 'switch') for (const i of d.ifs) if (!i.virt) i.l3 = has(i.cfg, 'no switchport') }
+  apply(d: Device, c: DevCfg) { const x = structuredClone(c); d.host = x.host; d.routes = x.routes; d.gw = x.gw; d.arpS = x.arpS; d.misc = x.misc; d.routes6 = x.routes6; d.dns = x.dns.map(a => ({ a })); d.dhcpd = x.dhcpd; d.ifs = d.ifs.filter(i => !made(i.name) || x.ifs.some(y => y.name === i.name)); for (const y of x.ifs) if (made(y.name) && !this.ifc(d, y.name)) this.virtual(d, y.name); for (const i of d.ifs) Object.assign(i, x.ifs.find(y => y.name === i.name)); if (d.kind === 'switch') for (const i of d.ifs) if (!i.virt || i.name.startsWith('Port-channel')) i.l3 = has(i.cfg, 'no switchport') }
   /** Rozhranie, ktoré vzniká príkazom: Loopback, SVI, Port-channel alebo podrozhranie routera */
-  virtual(d: Device, name: string) { const par = parentOf(name), base = par ? this.ifc(d, par)! : d.ifs.find(i => i.name === 'Vlan1') ?? d.ifs[0], po = name.startsWith('Port-channel'), k = /^Vlan(\d+)$/.exec(name), mac = k ? (BigInt('0x' + base.mac) + BigInt(+k[1] % 256) + 64n).toString(16).padStart(12, '0') : po ? d.ifs.find(i => i.name.endsWith('/1'))!.mac : base.mac, i: Iface = { name, mac, up: true, l3: !po, virt: true, ip: [], speed: 'auto', duplex: 'auto', max: 1000, mtu: name.startsWith('Loopback') ? 1514 : 1500, desc: '', proxyArp: d.kind === 'switch' && !po ? false : par ? base.proxyArp : false, c: zero(), ip6: [], v6: false, auto6: false, dhcp: false, cfg: [] }; d.ifs.push(i); this.last.set(d.id + name, false); return i }
+  virtual(d: Device, name: string) { const par = parentOf(name), base = par ? this.ifc(d, par)! : d.ifs.find(i => i.name === 'Vlan1') ?? d.ifs[0], po = name.startsWith('Port-channel'), k = /^Vlan(\d+)$/.exec(name), mac = k ? (BigInt('0x' + base.mac) + BigInt(+k[1] % 256) + 64n).toString(16).padStart(12, '0') : po ? d.ifs.find(i => i.name.endsWith('/1'))!.mac : base.mac, i: Iface = { name, mac, up: true, l3: !po, virt: true, ip: [], speed: 'auto', duplex: 'auto', max: 1000, mtu: name.startsWith('Loopback') ? 1514 : name.startsWith('Tunnel') ? 1476 : 1500, desc: '', proxyArp: d.kind === 'switch' && !po ? false : par ? base.proxyArp : false, c: zero(), ip6: [], v6: false, auto6: false, dhcp: false, cfg: [] }; d.ifs.push(i); this.last.set(d.id + name, false); return i }
   remove(d: Device, name: string) { d.ifs = d.ifs.filter(i => i.name !== name); d.arp = d.arp.filter(a => a.ifn !== name); d.nd = d.nd.filter(a => a.ifn !== name); this.last.delete(d.id + name) }
   /** Reštart: running-config sa zahodí a načíta sa uložená konfigurácia. */
-  reboot(d: Device) { if (!d.startup) d.ifs = d.ifs.filter(i => !made(i.name)); if (d.startup) this.apply(d, d.startup); else for (const i of d.ifs) { i.ip = []; i.up = d.kind === 'switch' && !i.virt; i.desc = ''; i.speed = i.duplex = 'auto'; i.ip6 = []; i.v6 = false; i.cfg = []; if (d.kind === 'switch') i.l3 = !!i.virt } for (const i of d.ifs) { delete i.err; delete i.sec; delete i.hs } d.stp = {}; d.snoop = []; d.leases6 = []; if (d.novlan) { delete d.novlan; d.vlans = [{ id: 1, name: 'default' }] } if (!d.startup) { d.routes6 = []; d.dns = []; d.dhcpd = { pools: [], excl: [] }; d.routes = []; d.gw = null; d.arpS = []; d.misc = []; d.host = d.kind === 'switch' ? 'Switch' : 'Router' } d.arp = []; d.nd = []; d.leases = []; d.macs = []; d.log = []; this.tcp.reset(d); for (const v of d.svc) v.on = v.boot; for (const i of d.ifs) { i.c = zero(); this.last.set(d.id + i.name, false) } d.boot = this.s.t; this.refresh() }
+  reboot(d: Device) { if (!d.startup) d.ifs = d.ifs.filter(i => !made(i.name)); if (d.startup) this.apply(d, d.startup); else for (const i of d.ifs) { i.ip = []; i.up = d.kind === 'switch' && !i.virt; i.desc = ''; i.speed = i.duplex = 'auto'; i.ip6 = []; i.v6 = false; i.cfg = []; if (d.kind === 'switch') i.l3 = !!i.virt } for (const i of d.ifs) { delete i.err; delete i.sec; delete i.hs; delete i.vr } delete d.ospf; d.nat = []; d.sa = []; d.hits = {}; d.qos = {}; if (d.clk) d.clk = { off: d.clk.off }; this.mgmt.boot(d); d.stp = {}; d.snoop = []; d.leases6 = []; if (d.novlan) { delete d.novlan; d.vlans = [{ id: 1, name: 'default' }] } if (!d.startup) { d.routes6 = []; d.dns = []; d.dhcpd = { pools: [], excl: [] }; d.routes = []; d.gw = null; d.arpS = []; d.misc = []; d.host = d.kind === 'switch' ? 'Switch' : 'Router' } d.arp = []; d.nd = []; d.leases = []; d.macs = []; d.log = []; this.tcp.reset(d); for (const v of d.svc) v.on = v.boot; for (const i of d.ifs) { i.c = zero(); this.last.set(d.id + i.name, false) } d.boot = this.s.t; this.refresh() }
 
   tx(d: Device, i: Iface, f: Frame) {
     if (i.wifi) { this.wlan.send(d, i, f); return } const l = this.link(d, i); if (!l.up) return; const p = this.peer(d, i)!, hop: Hop = { cable: p.c.id, d: d.id, i: i.name }; if (f.ip?.path) f = { ...f, ip: { ...f.ip, path: [...f.ip.path, hop] } }
@@ -116,10 +130,10 @@ export class Net {
   private rx(d: Device, i: Iface, f: Frame) {
     if (!this.link(d, i).up) return; i.c.inP++; i.c.inB += f.len; if (f.dst === BCAST) i.c.bc++; this.cap(d, i, 'in', f)
     if (f.bpdu) return; if (d.kind === 'switch' && !i.l3) this.bridge(d, i, f); else if (d.kind === 'ap' || d.kind === 'wlc') this.wlan.wired(d, i, f)
-    else { let o = i; if (d.kind === 'router') { const x = d.ifs.find(s => parentOf(s.name) === i.name && s.up && (f.vlan !== undefined ? val(s.cfg, 'encapsulation dot1Q')?.split(' ')[0] === String(f.vlan) : val(s.cfg, 'encapsulation dot1Q')?.endsWith(' native'))); if (x) { o = x; f = f.vlan === undefined ? f : { ...f, vlan: undefined, len: f.len - 4 }; o.c.inP++; o.c.inB += f.len } } if (f.vlan !== undefined) return; if (this.mine(d, o, f)) this.up(d, o, f) }
+    else { let o = i; if (i.l3 && d.kind === 'switch') { const c = chan(i), P = c && this.ifc(d, 'Port-channel' + c.id); if (P?.l3) { if (!this.l2.bundle(d, P).includes(i)) return; o = P; o.c.inP++; o.c.inB += f.len } } if (d.kind === 'router') { const x = d.ifs.find(s => parentOf(s.name) === i.name && s.up && (f.vlan !== undefined ? val(s.cfg, 'encapsulation dot1Q')?.split(' ')[0] === String(f.vlan) : val(s.cfg, 'encapsulation dot1Q')?.endsWith(' native'))); if (x) { o = x; f = f.vlan === undefined ? f : { ...f, vlan: undefined, len: f.len - 4 }; o.c.inP++; o.c.inB += f.len } } if (f.vlan !== undefined) return; if (this.mine(d, o, f)) this.up(d, o, f) }
   }
   /** Je rámec určený tomuto rozhraniu? Vlastná adresa, broadcast, skupina, do ktorej patrí, alebo virtuálna adresa HSRP. */
-  mine(d: Device, i: Iface, f: Frame) { return f.dst === i.mac || f.dst === BCAST || !!(f.ip6 && this.v6.member(i, d, f.dst)) || this.fhrp.mac(d, i, f.dst) }
+  mine(d: Device, i: Iface, f: Frame) { return f.dst === i.mac || f.dst === BCAST || !!(f.ip6 && this.v6.member(i, d, f.dst)) || this.fhrp.mac(d, i, f.dst) || this.ospf.mac(d, i, f.dst) }
 
   // ---- switching ----
   private bridge(d: Device, i: Iface | null, f: Frame, vlan = 1) {
@@ -128,7 +142,7 @@ export class Net {
     f = { ...f, h: (f.h ?? 0) + 1 }; for (const o of this.l2.egress(s, v, f, p)) this.tx(d, o.i, o.f)
   }
   send(d: Device, i: Iface, f: Frame) {
-    if (!i.virt) { this.tx(d, i, f); return } if (!this.link(d, i).up) return; i.c.outP++; i.c.outB += f.len; if (d.kind === 'switch') { this.bridge(d, null, f, +i.name.slice(4)); return } if (d.kind === 'ap' || d.kind === 'wlc') { this.wlan.own(d, i, f); return }
+    if (!i.virt) { this.tx(d, i, f); return } if (!this.link(d, i).up) return; i.c.outP++; i.c.outB += f.len; if (i.name.startsWith('Port-channel')) { const M = this.l2.bundle(d, i); if (M.length) this.tx(d, this.l2.pickMember(d, M, f), f); return } if (d.kind === 'switch') { this.bridge(d, null, f, +i.name.slice(4)); return } if (d.kind === 'ap' || d.kind === 'wlc') { this.wlan.own(d, i, f); return }
     const par = parentOf(i.name), e = val(i.cfg, 'encapsulation dot1Q')?.split(' '); if (par && e) this.tx(d, this.ifc(d, par)!, e[1] === 'native' ? f : { ...f, vlan: +e[0], len: f.len + 4 })
   }
 
@@ -136,7 +150,7 @@ export class Net {
   sendArp(d: Device, i: Iface, arp: Arp, dst: string, src = i.mac) { this.send(d, i, { src, dst, type: 0x0806, len: 64, arp }) }
   up(d: Device, i: Iface, f: Frame) { if (f.arp) this.arpIn(d, i, f.arp); else if (f.ip) this.ipIn(d, i, f.ip); else if (f.ip6) this.v6.input(d, i, f.ip6) }
   private arpIn(d: Device, i: Iface, a: Arp) {
-    const vip = this.fhrp.vmac(d, i, a.tip), mine = !!vip || i.ip.some(x => x.a === a.tip); if (i.ip.some(x => x.a === a.sip) && a.smac !== i.mac) { if (isIos(d)) this.log(d, `%IP-4-DUPADDR: Duplicate address ${str(a.sip)} on ${i.name}, sourced by ${a.smac.replace(/(....)(?!$)/g, '$1.')}`); if (mine && a.op === 1 && a.sip === a.tip) this.at(1, () => this.sendArp(d, i, { op: 2, smac: i.mac, sip: a.tip, tmac: a.smac, tip: a.sip }, a.smac)); return }
+    const vip = this.fhrp.vmac(d, i, a.tip), mine = !!vip || i.ip.some(x => x.a === a.tip) || this.nat.owns(d, i, a.tip); if (i.ip.some(x => x.a === a.sip) && a.smac !== i.mac) { if (isIos(d)) this.log(d, `%IP-4-DUPADDR: Duplicate address ${str(a.sip)} on ${i.name}, sourced by ${a.smac.replace(/(....)(?!$)/g, '$1.')}`); if (mine && a.op === 1 && a.sip === a.tip) this.at(1, () => this.sendArp(d, i, { op: 2, smac: i.mac, sip: a.tip, tmac: a.smac, tip: a.sip }, a.smac)); return }
     const e = d.arp.find(x => x.ip === a.sip && x.ifn === i.name), lock = e?.st === 'ok' && d.kind === 'linux' && this.s.t - e.t < 1000
     if (e && !lock) { const pend = e.st !== 'ok'; e.mac = a.smac; e.t = this.s.t; e.st = 'ok'; if (pend) this.flush(d, i, a.sip) } else if (!e && mine && a.sip) d.arp.push({ ip: a.sip, mac: a.smac, ifn: i.name, t: this.s.t, st: 'ok' })
     if (a.op !== 1 || a.sip === a.tip) return
@@ -158,43 +172,79 @@ export class Net {
 
   // ---- smerovanie ----
   /** Smerovacia tabuľka zo skutočného stavu: connected iba pri funkčnom rozhraní, statická iba pri dosiahnuteľnom next hope. */
-  rib(d: Device): RibRoute[] {
+  rib(d: Device, vrf?: string): RibRoute[] {
+    const k = `${d.id}|${vrf ?? ''}|${d.gw}|${d.routes.length}`, key = this.ver * 1e6 + this.rv; if (this.ribV !== key) { this.ribs.clear(); this.ribV = key } const c = this.ribs.get(k); if (c && isIos(d)) return c; const r = this.ribOf(d, vrf); this.ribs.set(k, r); return r
+  }
+  private ribOf(d: Device, vrf?: string): RibRoute[] {
     const out: RibRoute[] = [], host = !forwards(d)
-    for (const i of d.ifs) if (i.l3 && (d.kind === 'linux' ? i.up && d.on : this.link(d, i).up)) for (const a of i.ip) { out.push({ src: 'C', n: netOf(a.a, a.p), p: a.p, ad: 0, out: i.name }); if (!host && a.p < 32) out.push({ src: 'L', n: a.a, p: 32, ad: 0, out: i.name }) }
-    const st = [...d.routes, ...(!forwards(d) && isIos(d) && d.gw !== null ? [{ n: 0, p: 0, nh: d.gw, ad: 1 }] : [])], conn = out.filter(r => r.src === 'C')
-    const cand: RibRoute[] = []; for (const r of st) { if (r.nh === undefined) { if (conn.some(c => c.out === r.dev)) cand.push({ ...r, src: 'S', out: r.dev! }); continue }
+    for (const i of d.ifs) if (i.l3 && vrfOf(i) === vrf && (d.kind === 'linux' ? i.up && d.on : this.link(d, i).up)) for (const a of i.ip) { out.push({ src: 'C', n: netOf(a.a, a.p), p: a.p, ad: 0, out: i.name }); if (!host && a.p < 32) out.push({ src: 'L', n: a.a, p: 32, ad: 0, out: i.name }) }
+    const st = [...d.routes.filter(r => r.vrf === vrf), ...(!vrf && !forwards(d) && isIos(d) && d.gw !== null ? [{ n: 0, p: 0, nh: d.gw, ad: 1 }] : [])], conn = out.filter(r => r.src === 'C')
+    const cand: RibRoute[] = []; for (const r of st) { if (r.nh === undefined) { if (r.dev === 'Null0') cand.push({ ...r, src: 'S', out: 'Null0' }); else if (conn.some(c => c.out === r.dev)) cand.push({ ...r, src: 'S', out: r.dev! }); continue }
       const c = conn.filter(c => inNet(r.nh!, c.n, c.p) && (!r.dev || r.dev === c.out)).sort((a, b) => b.p - a.p)[0]; if (c) cand.push({ ...r, src: 'S', out: c.out, via: r.nh }); else { const via = st.find(x => x !== r && x.p > 0 && x.nh !== undefined && inNet(r.nh!, x.n, x.p) && conn.some(c => inNet(x.nh!, c.n, c.p))); if (via) cand.push({ ...r, src: 'S', out: conn.find(c => inNet(via.nh!, c.n, c.p))!.out, via: via.nh }) } }
-    for (const r of cand) if (!out.some(o => o.n === r.n && o.p === r.p) && !cand.some(o => o !== r && o.n === r.n && o.p === r.p && (o.ad < r.ad || (o.ad === r.ad && cand.indexOf(o) < cand.indexOf(r))))) out.push(r)
+    // cesty z OSPF platia, iba kým je rozhranie k susedovi hore
+    if (!vrf && d.ospf?.v2) for (const r of d.ospf.v2.rt) { const L = r.nh.filter(h => conn.some(c => c.out === h.ifn)) as { ifn: string; via?: number }[]; if (!L.length) continue; const [a, ...b] = L; cand.push({ src: 'O', n: r.n as number, p: r.p, ad: +(val(this.ospfCfg(d), 'distance') ?? 110), out: a.ifn, ...(a.via !== undefined ? { nh: a.via, via: a.via } : {}), metric: r.cost, t: r.t, ...(r.ext ? { ext: true as const } : {}), ...(b.length ? { alt: b.map(h => ({ out: h.ifn, via: h.via })) } : {}) }) }
+    // z rovnakých prefixov vyhrá nižšia administrative distance, rovnocenné statické cesty sa použijú spolu
+    const best = new Map<string, RibRoute>(); for (const r of cand) { const k = r.n + '/' + r.p, o = best.get(k); if (!o || r.ad < o.ad) best.set(k, r); else if (r.ad === o.ad && r.src === 'S' && o.src === 'S' && isIos(d) && (r.via !== o.via || r.out !== o.out)) (o.alt ??= []).push({ out: r.out, via: r.via }) }
+    for (const r of best.values()) if (!out.some(o => o.n === r.n && o.p === r.p)) out.push(r)
     return out
   }
+  private ospfCfg(d: Device) { return d.misc.find(x => x.startsWith('router ospf '))?.split('|') ?? [] }
   /** Longest Prefix Match */
-  lookup(d: Device, a: number): RibRoute | null { let b: RibRoute | null = null; for (const r of this.rib(d)) if (inNet(a, r.n, r.p) && (!b || r.p > b.p)) b = r; return b }
+  lookup(d: Device, a: number, vrf?: string): RibRoute | null { let b: RibRoute | null = null; for (const r of this.rib(d, vrf)) if (inNet(a, r.n, r.p) && (!b || r.p > b.p)) b = r; return b?.out === 'Null0' ? null : b }
+  /** Existuje cesta, ktorá nevedie cez tunel? Volá sa iba počas zisťovania stavu tunelov. */
+  direct(d: Device, a: number) { return this.ribOf(d).some(r => inNet(a, r.n, r.p) && !r.out.startsWith('Tunnel')) }
+  /** Pri viacerých rovnocenných cestách vyberie jednu podľa zdroja a cieľa, takže jeden tok ide vždy rovnako. */
+  private hop(r: RibRoute, p: { src: number; dst: number }): { out: string; via?: number } { if (!r.alt) return r; const L = [{ out: r.out, via: r.via }, ...r.alt], h = Math.imul((p.src ^ (p.dst >>> 3) ^ p.dst) >>> 0, 0x9e3779b1) >>> 16; return L[h % L.length] }
   own(d: Device, a: number) { return this.fhrp.vip(d, a) || d.ifs.some(i => i.l3 && i.up && i.ip.some(x => x.a === a)) }
   srcFor(d: Device, a: number): number | null { const r = this.lookup(d, a); if (!r) return this.own(d, a) ? a : null; const i = this.ifc(d, r.out)!, nh = r.via ?? a; return (i.ip.find(x => inNet(nh, x.a, x.p)) ?? i.ip[0])?.a ?? null }
-  /** Odošle vlastný paket zariadenia. 'big' znamená, že sa pre DF nezmestí do MTU rozhrania. */
-  sendIp(d: Device, p: Omit<Ip, 'id' | 'mf' | 'off'>): 'ok' | 'noroute' | 'big' {
-    const q: Ip = { ...p, id: ++this.s.seq & 0xffff, mf: false, off: 0 }; if (this.own(d, q.dst)) { this.at(.05, () => this.deliver(d, q)); return 'ok' }
-    const r = this.lookup(d, q.dst); if (!r) return 'noroute'; const i = this.ifc(d, r.out)!; if (q.len > i.mtu && q.df) return 'big'
-    this.emit(d, i, r.via ?? q.dst, q); return 'ok'
+  /** Odošle vlastný paket zariadenia. 'big' znamená, že sa pre DF nezmestí do MTU rozhrania. Výstupný ACL vlastné pakety routera nefiltruje. */
+  sendIp(d: Device, p: Omit<Ip, 'id' | 'mf' | 'off'>, vrf?: string): 'ok' | 'noroute' | 'big' {
+    const q: Ip = { ...p, id: ++this.s.seq & 0xffff, mf: false, off: 0 }; if (!vrf && this.own(d, q.dst)) { this.at(.05, () => this.deliver(d, q)); return 'ok' }
+    const r = this.lookup(d, q.dst, vrf); if (!r) return 'noroute'; const h = this.hop(r, q), i = this.ifc(d, h.out)!; if (q.len > i.mtu && q.df) return 'big'
+    if (q.proto !== 50 && isIos(d)) { const c = this.vpn.match(d, i, q); if (c) return this.vpn.encrypt(d, i, c, q) }
+    this.emit(d, i, h.via ?? q.dst, q); return 'ok'
   }
-  private emit(d: Device, i: Iface, nh: number, p: Ip) {
-    if (p.len <= i.mtu) { this.arpTx(d, i, nh, p); return }
-    const max = (i.mtu - 20) & ~7, data = p.len - 20; for (let o = 0; o < data; o += max) { const n = Math.min(max, data - o); this.arpTx(d, i, nh, { ...p, len: n + 20, off: p.off + o, mf: p.mf || o + n < data }) }
+  /** Paket pre konkrétneho suseda na danom rozhraní */
+  sendVia(d: Device, i: Iface, nh: number, p: Omit<Ip, 'id' | 'mf' | 'off'>) { this.emit(d, i, nh, { ...p, id: ++this.s.seq & 0xffff, mf: false, off: 0 }) }
+  /** Paket pre skupinu na jednom rozhraní, napríklad OSPF Hello */
+  multi(d: Device, i: Iface, mac: string, p: Omit<Ip, 'id' | 'mf' | 'off'>, src = i.mac) { const q: Ip = { ...p, id: ++this.s.seq & 0xffff, mf: false, off: 0 }; if (i.name.startsWith('Tunnel')) this.vpn.gre(d, i, q); else this.send(d, i, { src, dst: mac, type: 0x0800, len: Math.max(64, q.len + 18), ip: q }) }
+  emit(d: Device, i: Iface, nh: number, p: Ip) {
+    if (i.name.startsWith('Tunnel')) { this.vpn.gre(d, i, p); return }
+    const go = () => { if (p.len <= i.mtu) { this.arpTx(d, i, nh, p); return } const max = (i.mtu - 20) & ~7, data = p.len - 20; for (let o = 0; o < data; o += max) { const n = Math.min(max, data - o); this.arpTx(d, i, nh, { ...p, len: n + 20, off: p.off + o, mf: p.mf || o + n < data }) } }
+    if (this.qos.on(d, i)) this.qos.push(d, i, p, go); else go()
   }
-  private ipIn(d: Device, i: Iface, p: Ip) {
-    if (p.dst === 0xffffffff || p.dst >>> 28 === 14) { if (p.udp) this.svc.udp(d, p.src, p.dst, p.udp, i); return }
+  private aclLog(d: Device, name: string, e: Ace, p: Ip) { const l = p.tcp ?? p.udp, k = `${d.id}|${name}|${e.seq}|${p.src}|${p.dst}|${l?.dp ?? ''}`, t = this.unreach.get(k) ?? -1e9; if (this.s.t - t < 300_000) return; this.unreach.set(k, this.s.t); const act = e.act === 'permit' ? 'permitted' : 'denied'; this.log(d, l ? `%SEC-6-IPACCESSLOGP: list ${name} ${act} ${p.tcp ? 'tcp' : 'udp'} ${str(p.src)}(${l.sp}) -> ${str(p.dst)}(${l.dp}), 1 packet` : p.icmp ? `%SEC-6-IPACCESSLOGDP: list ${name} ${act} icmp ${str(p.src)} -> ${str(p.dst)} (${p.icmp.type}/${p.icmp.code}), 1 packet` : `%SEC-6-IPACCESSLOGNP: list ${name} ${act} ${p.proto} ${str(p.src)} -> ${str(p.dst)}, 1 packet`) }
+  /** Prejde paket cez ACL na rozhraní? Pri zákaze pošle odosielateľovi ICMP Administratively Prohibited. */
+  private filter(d: Device, i: Iface, dir: 'in' | 'out', p: Ip, back = i): boolean { if (!isIos(d)) return true; const n = groupOf(i, dir); if (!n) return true; const r = check4(d, n, p); if (r.e?.log) this.aclLog(d, n, r.e, p); if (!r.ok) this.deny(d, p, 13, back); return r.ok }
+  /** ICMP Unreachable najviac raz za pol sekundy pre jedného odosielateľa */
+  private deny(d: Device, p: Ip, code: number, i: Iface) { const k = d.id + p.src, l = this.unreach.get(k) ?? -1e9; if (this.s.t - l >= 500) { this.unreach.set(k, this.s.t); this.err(d, p, 3, code, i.ip[0]?.a) } }
+  /**
+   * Prijatý paket v poradí, v akom ho spracuje router: vstupný ACL, označenie QoS, IPsec a GRE, NAT z outside,
+   * smerovanie, NAT do outside, šifrovanie a výstupný ACL.
+   */
+  ipIn(d: Device, i: Iface, p: Ip, dec = false) {
+    if (d.kind === 'linux' && !allowed(d, p, this.tcp)) return
+    if (!dec && !this.filter(d, i, 'in', p)) return
+    if (p.dst === 0xffffffff || p.dst >>> 28 === 14) { if (p.ospf) this.ospf.input(d, i, p.src, p.ospf); else if (p.vrrp) this.fhrp.vrIn(d, i, p.src, p.vrrp); else if (p.udp) this.svc.udp(d, p.src, p.dst, p.udp, i); return }
+    if (isIos(d)) { const m = this.qos.mark(d, i, p); if (!m) return; p = m; if (!dec && this.vpn.plain(d, i, p)) return }
+    if (p.ospf && this.own(d, p.dst)) { this.ospf.input(d, i, p.src, p.ospf); return } if ((p.gre || p.esp) && this.own(d, p.dst)) { this.vpn.input(d, i, p); return }
+    const raw = p; if (isIos(d)) { p = this.nat.in(d, p, i); if (p === raw && this.nat.owns(d, i, p.dst) && !this.own(d, p.dst)) return }
     if (this.own(d, p.dst) || i.ip.some(x => p.dst === ((netOf(x.a, x.p) | ~(x.p ? (0xffffffff << (32 - x.p)) : 0)) >>> 0))) { this.deliver(d, p); return }
     if (!forwards(d)) return
-    if (p.ttl <= 1) { this.err(d, p, 11, 0, i.ip[0]?.a); return }
-    const r = this.lookup(d, p.dst); if (!r) { const k = d.id + p.src, l = this.unreach.get(k) ?? -1e9; if (this.s.t - l >= 500) { this.unreach.set(k, this.s.t); this.err(d, p, 3, 1, i.ip[0]?.a) } return }
-    const o = this.ifc(d, r.out)!, q = { ...p, ttl: p.ttl - 1 }; if (q.len > o.mtu && q.df) { this.err(d, p, 3, 4, i.ip[0]?.a, o.mtu); return }
-    this.at(.05, () => this.emit(d, o, r.via ?? q.dst, q))
+    if (p.ttl <= 1) { this.err(d, raw, 11, 0, i.ip[0]?.a); return }
+    const r = this.lookup(d, p.dst, vrfOf(i)); if (!r) { this.deny(d, raw, 1, i); return }
+    const h = this.hop(r, p), o = this.ifc(d, h.out)!; let q: Ip = { ...p, ttl: p.ttl - 1 }
+    if (isIos(d) && this.nat.on(d) && this.nat.inside(i) && this.nat.outside(o)) { const x = this.nat.out(d, q, o); if (!x) { this.deny(d, raw, 1, i); return } q = x }
+    const c = isIos(d) ? this.vpn.match(d, o, q) : null; if (c) { this.at(.05, () => { if (this.vpn.encrypt(d, o, c, q) === 'big') this.err(d, raw, 3, 4, i.ip[0]?.a, o.mtu - 62) }); return }
+    if (!this.filter(d, o, 'out', q, i)) return
+    if (q.len > o.mtu && q.df) { this.err(d, raw, 3, 4, i.ip[0]?.a, o.mtu); return }
+    this.at(.05, () => this.emit(d, o, h.via ?? q.dst, q))
   }
-  private err(d: Device, p: Ip, type: number, code: number, src?: number, mtu?: number) { if (p.icmp && [3, 11].includes(p.icmp.type)) return; const s = src ?? this.srcFor(d, p.src); if (s) this.sendIp(d, { src: s, dst: p.src, ttl: isIos(d) ? 255 : 64, proto: 1, df: false, len: 56, icmp: { type, code, id: 0, seq: 0, len: 28, inner: p, ...(mtu ? { mtu } : {}) } }) }
+  private err(d: Device, p: Ip, type: number, code: number, src?: number, mtu?: number) { if ((p.icmp && [3, 11].includes(p.icmp.type)) || p.dst >>> 28 === 14 || p.dst === 0xffffffff || !p.src) return; const s = src ?? this.srcFor(d, p.src); if (s) this.sendIp(d, { src: s, dst: p.src, ttl: isIos(d) ? 255 : 64, proto: 1, df: false, len: 56, icmp: { type, code, id: 0, seq: 0, len: 28, inner: p, ...(mtu ? { mtu } : {}) } }) }
   private deliver(d: Device, p: Ip) {
     if (p.mf || p.off) { const k = `${d.id}|${p.src}|${p.id}`, got = (this.frag.get(k) ?? 0) + p.len - 20, whole = 8 + (p.icmp?.len ?? 0); if (got < whole) { this.frag.set(k, got); return } this.frag.delete(k); p = { ...p, mf: false, off: 0, len: whole + 20 } }
-    if (p.icmp?.type === 8) { const src = this.own(d, p.dst) ? p.dst : this.srcFor(d, p.src); if (src) this.sendIp(d, { src, dst: p.src, ttl: isIos(d) ? 255 : 64, proto: 1, df: p.df && p.len <= 1500, len: p.len, icmp: { ...p.icmp, type: 0 }, ...(p.path ? { path: p.path } : {}) }); return }
-    if (p.udp) { if (!this.svc.udp(d, p.src, p.dst, p.udp)) this.err(d, p, 3, 3, p.dst); return }
+    if (p.icmp?.type === 8) { const src = this.own(d, p.dst) ? p.dst : this.srcFor(d, p.src); if (src) this.sendIp(d, { src, dst: p.src, ttl: isIos(d) ? 255 : 64, proto: 1, df: p.df && p.len <= 1500, len: p.len, ...(p.dscp ? { dscp: p.dscp } : {}), icmp: { ...p.icmp, type: 0 }, ...(p.path ? { path: p.path } : {}) }); return }
+    if (p.ospf || p.gre || p.esp || p.vrrp) return; if (p.udp) { if (!this.svc.udp(d, p.src, p.dst, p.udp, undefined, p)) this.err(d, p, 3, 3, p.dst); return }
     if (p.tcp) { this.tcp.input(d, p.src, p.dst, p.tcp); return }
     const n = p.icmp?.inner; if (n?.tcp && p.icmp!.type === 3 && p.icmp!.code !== 4) this.tcp.unreachable(d, n.src, n.tcp.sp); if (n?.udp && p.icmp!.type === 3) this.ports.get(`${d.id}|${n.udp.sp}`)?.()
     if (p.icmp) this.icmpFn.get(d.id)?.forEach(f => f(p, this.s.t))
@@ -227,7 +277,7 @@ export class Net {
     let r: ReturnType<Net['echo']> = null; for (let k = 0; k < 6 && r?.p.icmp?.type !== 0; k++) r = this.echo(d, dst, { path: true }); if (r?.p.icmp?.type !== 0) return { mbps: 0, retr: 0, why: 'unreachable' }
     const hops = r.p.path ?? [], back = hops.findIndex(h => h.d === this.s.devs.find(x => this.own(x, dst))?.id), fwd = back > 0 ? hops.slice(0, back) : hops, me = this.ifc(d, this.lookup(d, dst)!.out)!, far = back > 0 ? this.ifc(this.dev(hops[back].d), hops[back].i)! : me; let mtu = Math.min(me.mtu, far.mtu)
     for (const h of hops) { const x = this.dev(h.d), i = this.ifc(x, h.i)!; if (forwards(x)) mtu = Math.min(mtu, i.mtu) }
-    let cap = 1000, ok = 1; for (const h of fwd) { const x = this.dev(h.d), i = this.ifc(x, h.i)!, p = this.peer(x, i)!, l = this.link(x, i); if (mtu > Math.max(1500, p.i.mtu) || (p.d.kind === 'switch' && mtu > p.i.mtu)) return { mbps: 0, retr: 6, why: 'blackhole' }; cap = Math.min(cap, i.wifi ? this.wlan.rate(x, i) : l.speed * (l.dup === 'half' ? .55 : 1)); if (l.mismatch) ok *= .93; ok *= 1 - p.c.noise }
+    let cap = 1000, ok = 1; for (const h of fwd) { const x = this.dev(h.d), i = this.ifc(x, h.i)!, p = this.peer(x, i)!, l = this.link(x, i); if (mtu > Math.max(1500, p.i.mtu) || (p.d.kind === 'switch' && mtu > p.i.mtu)) return { mbps: 0, retr: 6, why: 'blackhole' }; cap = Math.min(cap, this.qos.cap(x, i), i.wifi ? this.wlan.rate(x, i) : l.speed * (l.dup === 'half' ? .55 : 1)); if (l.mismatch) ok *= .93; ok *= 1 - p.c.noise }
     const loss = 1 - ok, mss = mtu - 40, wire = cap * mss / (mtu + 38), mbps = loss > 1e-6 ? Math.min(wire, mss * 8 / 1000 / (1.2 + loss * 200) * 1.22 / Math.sqrt(loss)) : wire, j = 1 + (this.rnd() - .5) * .03, rate = mbps * j, n = Math.round(rate * 1e6 * sec / 8 / mss)
     for (const h of fwd) { const x = this.dev(h.d), i = this.ifc(x, h.i)!, p = this.peer(x, i)!, l = this.link(x, i); i.c.outP += n; i.c.outB += n * (mtu + 18); const bad = Math.round(n * (1 - (1 - p.c.noise) * (l.mismatch ? .93 : 1))); p.i.c.inP += n - bad; p.i.c.inB += (n - bad) * (mtu + 18); if (l.mismatch) this.clash(i, p.i, l.dup, bad); else { p.i.c.crc += bad; p.i.c.inErr += bad } }
     return { mbps: rate, retr: Math.round(n * loss), why: 'ok' }
