@@ -18,7 +18,7 @@ export class Gui implements Shell {
   aps() { return this.d.kind === 'ap' ? [this.d] : this.net.s.devs.filter(x => x.kind === 'ap' && x.wl!.joined === this.d.id) }
   *run(line: string): Gen {
     const a = line.trim().split(/\s+/), l = a[0] === 'gui' ? a.slice(1) : a, page = l[0] === 'page', err = page ? '' : this.act(l), kind: CmdKind = page ? 'diag' : 'config'
-    this.ran({ dev: this.id, host: this.d.host, line: line.trim(), cmd: 'gui ' + l.join(' '), kind, ok: !err, mode: 'web' }); if (err) { yield err + '\n'; return } if (!page) { this.net.refresh(); this.net.wlan.rejoin() }
+    this.ran({ dev: this.id, host: this.d.host, line: guiText(l), cmd: 'gui ' + l.join(' '), kind, ok: !err, mode: 'web' }); if (err) { yield err + '\n'; return } if (!page) { this.net.refresh(); this.net.wlan.rejoin() }
   }
   private act(l: string[]): string {
     const d = this.d, w = d.wl!, [c, x, k] = l, v = l.slice(3).join(' ')
@@ -47,6 +47,14 @@ export class Gui implements Shell {
     if (c === 'mgmt') { const [h, p] = (x ?? '').split('/'), r = addr(h), g = addr(k ?? ''); if (r === null || !(+p > 7 && +p < 31)) return 'Adresu zadaj aj s prefixom, napríklad 10.0.99.5/24.'; if (k && g === null) return 'Neplatná adresa gateway.'; d.ifs[0].ip = [{ a: r, p: +p }]; d.routes = g === null ? [] : [{ n: 0, p: 0, nh: g, ad: 0 }]; this.net.announce(d, d.ifs[0]); return '' }
     return 'Neznáme nastavenie.'
   }
+}
+const PAGE: Record<string, string> = { wlans: 'siete', aps: 'prístupové body', radius: 'RADIUS', clients: 'klienti', mgmt: 'správa zariadenia' }
+/** Úkon vo webovej správe slovami, do záznamu a do postupu úlohy */
+export const guiText = (a: string[]): string => {
+  const l = a[0] === 'gui' ? a.slice(1) : a, [c, x, k] = l, v = l.slice(3).join(' '), yes = v === 'yes'
+  if (c === 'page') return `Web: otvorené ${PAGE[x] ?? x}`; if (c === 'radius') return x === 'none' ? 'Web: RADIUS server odstránený' : `Web: RADIUS server ${x}, zdieľaný kľúč ${l.slice(2).join(' ')}`; if (c === 'wlc') return x === 'none' ? 'Web: AP pracuje samostatne' : `Web: adresa WLC ${x}`; if (c === 'mgmt') return `Web: adresa na správu ${x}${k ? `, gateway ${k}` : ''}`
+  if (c === 'wlan') return x === 'add' ? 'Web: pridaná nová sieť' : `Web: sieť ${x}, ${k === 'ssid' ? `názov ${v}` : k === 'vlan' ? `VLAN ${v}` : k === 'sec' ? `zabezpečenie ${SEC[v as Sec] ?? v}` : k === 'key' ? `heslo ${v}` : k === 'on' ? (yes ? 'zapnutá' : 'vypnutá') : k === 'hidden' ? (yes ? 'názov skrytý' : 'názov viditeľný') : 'odstránená'}`
+  const [act, band, val, ap] = c === 'ap' ? [l[2], l[3], l[4], x] : [c, x, k, '']; return `Web: ${ap ? ap + ', ' : ''}${band} GHz ${act === 'channel' ? `kanál ${val}` : act === 'width' ? `šírka ${val} MHz` : val === 'on' ? 'zapnuté' : 'vypnuté'}`
 }
 /** Klienti pripojení cez AP, ktoré zariadenie spravuje */
 export const wifiClients = (net: Net, d: Device) => net.s.devs.flatMap(x => x.ifs.filter(i => i.wifi).map(i => ({ d: x, i, w: i.wifi! }))).filter(c => d.kind === 'ap' ? c.w.as?.ap === d.id || !c.w.as && c.w.dist[d.id] !== undefined : c.w.as ? c.w.as.wlc === d.id : net.s.devs.some(a => a.kind === 'ap' && a.wl!.joined === d.id && c.w.dist[a.id] !== undefined))
