@@ -9,7 +9,7 @@ export interface NRule { key: string; list: string; pool?: string; ifn?: string;
 /** Nastavenie NAT z riadkov konfigurácie */
 export const natCfg = (d: Pick<Device, 'misc'>) => {
   const st: NatEntry[] = [], pools: NPool[] = [], rules: NRule[] = []
-  for (const x of d.misc) { if (!x.startsWith('ip nat ')) continue; let m = /^ip nat inside source static (tcp|udp) (\S+) (\d+) (\S+) (\d+)/.exec(x); if (m) { st.push({ pro: m[1] as 'tcp', il: parseIp(m[2])!, ilp: +m[3], ig: parseIp(m[4]) ?? 0, igp: +m[5], t: 0, st: true, ...(parseIp(m[4]) === null ? { rule: m[4] } : {}) }); continue }
+  for (const x of d.misc) { if (!x.startsWith('ip nat ')) continue; let m = /^ip nat inside source static (tcp|udp) (\S+) (\d+) (?:interface )?(\S+) (\d+)$/.exec(x); if (m) { st.push({ pro: m[1] as 'tcp', il: parseIp(m[2])!, ilp: +m[3], ig: parseIp(m[4]) ?? 0, igp: +m[5], t: 0, st: true, ...(parseIp(m[4]) === null ? { rule: m[4] } : {}) }); continue }
     m = /^ip nat inside source static (\S+) (\S+)$/.exec(x); if (m) { st.push({ pro: '---', il: parseIp(m[1])!, ig: parseIp(m[2])!, t: 0, st: true }); continue } m = /^ip nat pool (\S+) (\S+) (\S+) netmask (\S+)$/.exec(x); if (m) { pools.push({ name: m[1], a: parseIp(m[2])!, b: parseIp(m[3])!, p: prefixOf(parseIp(m[4])!)! }); continue }
     m = /^ip nat inside source list (\S+) (pool|interface) (\S+)( overload)?$/.exec(x); if (m) rules.push({ key: x, list: m[1], ...(m[2] === 'pool' ? { pool: m[3] } : { ifn: m[3] }), over: !!m[4] }) }
   return { st, pools, rules }

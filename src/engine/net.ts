@@ -46,6 +46,8 @@ const made = (n: string) => /^(Loopback|Port-channel|Tunnel)|\.\d+$|^Vlan(?!1$)/
 export const vrfOf = (i: Iface) => val(i.cfg, 'vrf forwarding')
 /** Názov ACL na rozhraní pre daný smer */
 export const groupOf = (i: Iface, dir: 'in' | 'out') => i.cfg.find(x => x.startsWith('ip access-group ') && x.endsWith(' ' + dir))?.split(' ')[2]
+/** AP pripojené na port, ktorý má vypnuté napájanie cez Ethernet */
+const unpowered = (p: { d: Device; i: Iface }) => p.d.kind === 'switch' && val(p.i.cfg, 'power inline') === 'never'
 type IcmpFn = (p: Ip, t: number) => void
 interface Ev { t: number; n: number; f: () => void }
 const ARP_IOS = 4 * 36e5, MAC_AGE = 3e5
@@ -88,7 +90,7 @@ export class Net {
     if (!d.on) return off('off'); if (!i.up) return off('admin'); if (i.err) return off('err')
     if (i.wifi) return i.wifi.as ? { ...off('ok'), up: true, speed: 100 } : off('radio')
     if (i.virt) { const par = parentOf(i.name), v = i.name.startsWith('Vlan') && d.kind === 'switch' ? +i.name.slice(4) : 0; if (par) { const x = this.ifc(d, par), l = x && this.link(d, x); return !l?.up ? off(l?.why ?? 'off') : { ...l, mismatch: false } } if (v) return this.l2.alive(d, v) ? { ...off('ok'), up: true } : off('peer'); if (i.name.startsWith('Tunnel')) return this.vpn.up(d, i) ? { ...off('ok'), up: true } : off('peer'); if (i.name.startsWith('Port-channel') && i.l3) { const M = this.l2.bundle(d, i); return M.length ? { ...off('ok'), up: true, speed: 1000 } : off('peer') } if (i.name.startsWith('Port-channel')) { const p = this.l2.port(d, i); return p?.up ? { ...off('ok'), up: true, speed: Math.min(1000, p.mbps) as 1000 } : off('peer') } return { ...off('ok'), up: true } }
-    const p = this.peer(d, i); if (!p || !p.c.plugged) return off('nocable'); if (!p.i.up || p.i.err || !p.d.on) return off('peer')
+    const p = this.peer(d, i); if (!p || !p.c.plugged) return off('nocable'); if ((d.kind === 'ap' && unpowered(p)) || (p.d.kind === 'ap' && unpowered({ d, i }))) return off('peer'); if (!p.i.up || p.i.err || !p.d.on) return off('peer')
     const side = (a: Iface, b: Iface) => { const sp = a.speed !== 'auto' ? a.speed : b.speed !== 'auto' ? b.speed : Math.min(a.max, b.max) as 10 | 100 | 1000; return { sp, du: a.duplex !== 'auto' ? a.duplex : b.duplex === 'auto' || sp === 1000 ? 'full' as const : 'half' as const } }
     const m = side(i, p.i), o = side(p.i, i); if (m.sp !== o.sp || m.sp > i.max || m.sp > p.i.max) return off('speed')
     return { up: true, speed: m.sp, dup: m.du, mismatch: m.du !== o.du, why: 'ok' }

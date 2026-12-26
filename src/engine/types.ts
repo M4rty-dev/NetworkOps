@@ -15,7 +15,7 @@ export interface Iface {
   /** ďalšie nastavenia rozhrania ako riadky running-config, napríklad switchport mode trunk; význam im dáva l2.ts, fhrp.ts a services.ts */
   cfg: string[]
   /** err: dôvod err-disabled; dhcp6: klient DHCPv6 */
-  err?: 'bpduguard' | 'psecure-violation' | 'channel-misconfig' | 'dhcp-rate-limit'; dhcp6?: true
+  err?: 'bpduguard' | 'psecure-violation' | 'channel-misconfig' | 'dhcp-rate-limit' | 'storm-control'; dhcp6?: true
   /** naučené MAC adresy pri port security a počet porušení */
   sec?: { macs: { mac: string; vlan: number }[]; viol: number; last?: string }
   /** stav HSRP skupín, kľúč je číslo skupiny */
@@ -34,7 +34,7 @@ export interface Service { name: string; unit: string; port: number; proto: 'tcp
 export type RecType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'PTR'
 export interface Rec { name: string; type: RecType; value: string }
 export interface Conn { la: Addr; lp: number; ra: Addr; rp: number; st: 'SYN-SENT' | 'SYN-RECV' | 'ESTAB' | 'FIN-WAIT-1' | 'FIN-WAIT-2' | 'CLOSE-WAIT' | 'LAST-ACK' | 'TIME-WAIT' }
-export interface Pool { name: string; n: number; p: number; gw?: number; dns?: number; domain?: string; lease?: number }
+export interface Pool { /** rezervácia jednej adresy pre MAC */ host?: number; hp?: number; hw?: string; name: string; n: number; p: number; gw?: number; dns?: number; domain?: string; lease?: number }
 export interface Dhcpd { pools: Pool[]; excl: { a: number; b: number }[] }
 export interface Lease { ip: number; mac: string; t: number; pool: string }
 export interface Route { n: number; p: number; nh?: number; dev?: string; ad: number; dhcp?: true; /** smerovacia tabuľka VRF */ vrf?: string }

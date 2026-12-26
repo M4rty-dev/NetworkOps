@@ -31,7 +31,7 @@ export class Tcp {
 
   input(d: Device, src: Addr, dst: Addr, g: Seg) {
     const s = this.s.get(key(d.id, dst, g.dp, src, g.sp)), rst = () => this.out(d, dst, src, { sp: g.dp, dp: g.sp, seq: g.f.includes('A') ? g.ack : 0, ack: (g.seq + g.len + (/[SF]/.test(g.f) ? 1 : 0)) >>> 0, f: 'RA', win: 0, len: 0 })
-    if (!s) { if (g.f.includes('R')) return; if (g.f !== 'S') { rst(); return } const h = this.net.svc.accept(d, g.dp); if (!h) { rst(); return } const n = this.make(d, { la: dst, lp: g.dp, ra: src, rp: g.sp, st: 'SYN-RECV' }, h); n.rcv = (g.seq + 1) >>> 0; this.emit(n, 'SA'); return }
+    if (!s) { if (g.f.includes('R')) return; if (g.f !== 'S') { rst(); return } const h = this.net.svc.accept(d, g.dp, src); if (!h) { rst(); return } const n = this.make(d, { la: dst, lp: g.dp, ra: src, rp: g.sp, st: 'SYN-RECV' }, h); n.rcv = (g.seq + 1) >>> 0; this.emit(n, 'SA'); return }
     if (g.f.includes('R')) { const was = s.c.st; this.drop(s); if (was === 'SYN-SENT') s.h.fail?.('refused'); else s.h.close?.(s); return }
     if (s.un && g.f.includes('A') && g.ack === s.snd) { s.rtt = this.net.s.t - s.at; s.un = null; s.tok++; if (s.c.st === 'SYN-RECV') { s.c.st = 'ESTAB'; s.h.open?.(s) } else if (s.c.st === 'FIN-WAIT-1') s.c.st = 'FIN-WAIT-2'; else if (s.c.st === 'LAST-ACK') { this.drop(s); return } }
     if (s.c.st === 'SYN-SENT') { if (g.f !== 'SA' || s.un) return; s.rcv = (g.seq + 1) >>> 0; s.c.st = 'ESTAB'; this.emit(s, 'A'); s.h.open?.(s); this.pump(s); return }

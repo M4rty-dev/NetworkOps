@@ -1,5 +1,6 @@
 import type { Net } from './net'
 import { BCAST } from './ip'
+import { val } from './l2'
 import type { Cable, Device, Frame, Iface, Radio, RadiusMsg, Udp, WifiClient, Wlan as W } from './types'
 
 export interface Seen { ap: Device; radio: Radio; wlan: W; rssi: number; bssid: string; /** WLC, ktorý AP riadi */ wlc: Device | null }
@@ -18,7 +19,9 @@ export class Wlan {
   wlcOf(ap: Device) { return ap.wl?.joined ? this.net.dev(ap.wl.joined) ?? null : null }
   /** Siete, ktoré AP práve vysiela */
   wlans(ap: Device): W[] { const L = ap.wl!.ctl ? this.wlcOf(ap)?.wl?.wlans ?? [] : ap.wl!.wlans; return L.filter(w => w.on) }
-  scan(c: WifiClient): Seen[] { return this.net.s.devs.filter(d => d.kind === 'ap' && d.on && c.dist[d.id] !== undefined).flatMap(ap => (ap.wl!.radios ?? []).filter(r => r.on && c.bands.includes(r.band)).flatMap(r => this.wlans(ap).map(w => ({ ap, radio: r, wlan: w, rssi: rssi(c.dist[ap.id], r.band), bssid: bssid(ap, r, w), wlc: this.wlcOf(ap) })))).filter(x => x.rssi >= MIN - 8).sort((a, b) => b.rssi - a.rssi) }
+  /** AP bez napájania z PoE portu nevysiela. */
+  power(ap: Device) { const p = this.net.peer(ap, ap.ifs[0]); return !p || val(p.i.cfg, 'power inline') !== 'never' }
+  scan(c: WifiClient): Seen[] { return this.net.s.devs.filter(d => d.kind === 'ap' && d.on && this.power(d) && c.dist[d.id] !== undefined).flatMap(ap => (ap.wl!.radios ?? []).filter(r => r.on && c.bands.includes(r.band)).flatMap(r => this.wlans(ap).map(w => ({ ap, radio: r, wlan: w, rssi: rssi(c.dist[ap.id], r.band), bssid: bssid(ap, r, w), wlc: this.wlcOf(ap) })))).filter(x => x.rssi >= MIN - 8).sort((a, b) => b.rssi - a.rssi) }
   /** Prepočíta, ku ktorému AP je ktorý klient pripojený. */
   update() {
     for (const { d, i, w } of this.clients()) {

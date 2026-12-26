@@ -122,9 +122,11 @@ export class Ospf {
     const s = this.st(d, v)!, x = s.ifs[c.i.name], my = this.me(d, v, c.i); let dr = x.dr, bdr = x.bdr
     for (let k = 0; k < 2; k++) {
       const L = [...(c.pri ? [{ id: my, rid: s.rid, pri: c.pri, dr, bdr }] : []), ...s.nb.filter(n => n.ifn === c.i.name && n.st !== 'INIT' && n.pri > 0).map(n => ({ id: v === 2 ? n.ip as number : n.rid, rid: n.rid, pri: n.pri, dr: n.dr, bdr: n.bdr }))], best = (A: typeof L) => A.reduce<typeof L[number] | null>((b, y) => !b || y.pri > b.pri || (y.pri === b.pri && y.rid > b.rid) ? y : b, null)
-      const B = L.filter(y => y.dr !== y.id), b = best(B.filter(y => y.bdr === y.id)) ?? best(B), a = best(L.filter(y => y.dr === y.id)) ?? b, was = `${dr}|${bdr}`; bdr = b && b !== a ? b.id : 0; if (a && b === a) { dr = a.id; bdr = best(B.filter(y => y !== a))?.id ?? 0 } else dr = a?.id ?? 0; if (`${dr}|${bdr}` === was || (dr !== my && bdr !== my)) break
+      const B = L.filter(y => y.dr !== y.id), b = best(B.filter(y => y.bdr === y.id)) ?? best(B), a = best(L.filter(y => y.dr === y.id)) ?? b, was = [dr === my, bdr === my].join(); bdr = b?.id ?? 0; dr = a?.id ?? 0
+      // druhé kolo treba iba vtedy, keď sa zmenila vlastná rola (RFC 2328, 9.4 krok 4)
+      if ([dr === my, bdr === my].join() === was) break
     }
-    const st = dr === my ? 'DR' as const : bdr === my ? 'BDR' as const : 'DROTHER' as const, ch = x.dr !== dr || x.bdr !== bdr || x.st !== st; x.dr = dr; x.bdr = bdr; x.st = st
+    if (bdr === dr) bdr = 0; const st = dr === my ? 'DR' as const : bdr === my ? 'BDR' as const : 'DROTHER' as const, ch = x.dr !== dr || x.bdr !== bdr || x.st !== st; x.dr = dr; x.bdr = bdr; x.st = st
     if (ch) { x.hi = this.net.s.t; this.hello(d, v, c); for (const n of s.nb) if (n.ifn === c.i.name) this.adj(d, v, c, n); this.origin(d, v) }
   }
 
