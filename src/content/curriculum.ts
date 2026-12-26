@@ -31,26 +31,26 @@ export const EXAMS: { id: string; name: string; when: string; topics: Topic[] }[
 1.1|Poruchy rozhraní a káblov|part|metalické káble, bez optiky
 1.2|Hypervisory, VM a kontajnery|plan|etapa 4
 1.3|IPv4 adresácia a subnetting|sim|výpočty, VLSM úlohy a incidenty
-1.4|IPv6 adresácia|sim|GUA, LLA, SLAAC, EUI-64, bez DHCPv6
-1.5|Wireless princípy|plan|etapa 3
-1.6|Konektivita klientov|part|káblové Linux a Windows stanice
-1.7|DHCPv4|part|server a klient, bez relay
-2.1|Prepojenia switchov a routerov|part|L2 a L3 porty bez trunkov a EtherChannel
-2.2|Pripojenie koncových zariadení|part|bez VLAN a PoE
-2.3|CDP a LLDP|part|iba CDP
+1.4|IPv6 adresácia|sim|GUA, LLA, SLAAC, EUI-64, DHCPv6
+1.5|Wireless princípy|sim|pásma, kanály, signál, zabezpečenie, CAPWAP
+1.6|Konektivita klientov|sim|Linux a Windows, kábel aj Wi-Fi
+1.7|DHCPv4|sim|server, klient a relay
+2.1|Prepojenia switchov a routerov|sim|trunky, L2 EtherChannel, routed porty; bez L3 EtherChannel
+2.2|Pripojenie koncových zariadení|part|access a voice VLAN, bez PoE
+2.3|CDP a LLDP|sim|zoznam susedov, vypnutie na porte
 2.4|Diagnostika cez show, ping, traceroute a zachytávanie|sim|
-2.5|Rapid PVST+|plan|etapa 3
+2.5|Rapid PVST+|sim|root bridge, úlohy portov, PortFast, BPDU a Root Guard
 3.1|Čítanie smerovacej tabuľky|sim|connected, local, static, IPv4 aj IPv6
-3.2|Statické cesty|part|IPv4 vrátane floating, IPv6 bez incidentov s floating
+3.2|Statické cesty|sim|default, floating a host route, IPv4 aj IPv6
 3.3|OSPFv2 a OSPFv3|plan|etapa 4
-3.4|HSRP a VRRP|plan|etapa 4
-4.1|Lokálni používatelia a AAA|part|lokálni používatelia, bez AAA serverov
+3.4|HSRP a VRRP|part|HSRP v1 a v2, VRRP iba vo výklade
+4.1|Lokálni používatelia a AAA|part|lokálni používatelia, RADIUS iba pre Wi-Fi
 4.2|SFTP a SCP|plan|zatiaľ nezaradené
 4.3|NAT a PAT|plan|etapa 4
 4.4|DNS záznamy|sim|A, AAAA, CNAME
 4.5|IPsec VPN|plan|etapa 4
 4.6|IPv4 ACL|plan|etapa 4
-4.7|L2 bezpečnosť|plan|etapa 4
+4.7|L2 bezpečnosť|sim|port security, DHCP snooping, DAI, BPDU Guard
 5.1|Agentic AI v prevádzke siete|plan|etapa 4
 5.2|Prompty pre generatívnu AI|plan|etapa 4
 5.3|Spôsoby správy siete|plan|etapa 4
@@ -67,18 +67,18 @@ export const EXAMS: { id: string; name: string; when: string; topics: Topic[] }[
 1.7|Privátne adresy|part|v topológiách
 1.8 až 1.9|IPv6|sim|bez anycast
 1.10|IP nastavenia klientov|part|Linux a Windows, bez macOS
-1.11|Wireless princípy|plan|etapa 3
+1.11|Wireless princípy|sim|pásma, kanály, signál, šifrovanie
 1.12|Virtualizácia|plan|etapa 4
 1.13|Princípy switchingu|sim|
-2.1 až 2.2|VLAN a trunky|plan|etapa 3
-2.3|CDP a LLDP|part|iba CDP
-2.4 až 2.5|EtherChannel a STP|plan|etapa 3
-2.6 až 2.9|WLAN a správa zariadení|plan|etapa 3
+2.1 až 2.2|VLAN a trunky|sim|access, voice, 802.1Q, native, DTP, inter-VLAN
+2.3|CDP a LLDP|sim|
+2.4 až 2.5|EtherChannel a STP|part|LACP, PAgP, Rapid PVST+; bez L3 EtherChannel
+2.6 až 2.9|WLAN a správa zariadení|sim|samostatné AP, WLC, RADIUS, webová správa
 3.1|Smerovacia tabuľka|sim|
 3.2|Rozhodovanie routera|sim|longest match a administrative distance
-3.3|Statické smerovanie|part|IPv4 a IPv6
-3.4 až 3.5|OSPFv2 a FHRP|plan|etapa 4
+3.3|Statické smerovanie|sim|IPv4 a IPv6 vrátane floating
+3.4 až 3.5|OSPFv2 a FHRP|part|iba FHRP, OSPF v etape 4
 4.1 až 4.9|IP služby|part|DHCP, DNS a SSH, zvyšok v etape 4
-5.1 až 5.10|Bezpečnosť|part|heslá a prístup na zariadenie, zvyšok v etape 4
+5.1 až 5.10|Bezpečnosť|part|heslá, prístup, L2 ochrany a WPA2, bez ACL a VPN
 6.1 až 6.7|Automatizácia|plan|etapa 4`) },
 ]
