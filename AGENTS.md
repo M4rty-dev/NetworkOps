@@ -1,6 +1,6 @@
 # Pravidlá pre agentov
 
-Na projekte pracujú naraz dvaja agenti: **Claude** a **Codex**. Vlastník repozitára rozhoduje o zlučovaní. Tento súbor platí pre oboch.
+Na projekte môžu pracovať dvaja agenti: **Claude** a **Codex**. Vlastník repozitára rozhoduje o zlučovaní. Tento súbor platí pre oboch.
 
 Pred prácou si prečítaj TASKS.md, docs/ARCHITECTURE.md a docs/REQUIREMENTS.md.
 
@@ -9,19 +9,12 @@ Pred prácou si prečítaj TASKS.md, docs/ARCHITECTURE.md a docs/REQUIREMENTS.md
 ```
 npm ci            presné závislosti z package-lock.json
 npm run check     typy a testy, musí prejsť pred každým push
-npm run test:watch
+npm run e2e         testy v prehliadači, pred PR so zmenou v src/ui
 ```
 
 ## Kto čo vlastní
 
-| Cesta | Vlastník |
-|---|---|
-| `src/engine/**`, `src/content/topologies.ts`, `src/content/causes.ts`, `src/content/incidents*.ts` | Claude |
-| `src/game/evaluate.ts`, `src/ui/**`, `index.html`, `vite.config.ts` | Claude |
-| `src/game/store.ts`, `src/game/profile.ts`, `src/game/adaptive.ts` | Codex |
-| `src/content/commands*.ts`, `desktop/**`, `tests/ios-output.test.ts` | Codex |
-| `src/content/curriculum.ts` | Codex, stav pokrytia mení aj Claude spolu s funkciou |
-| `src/game/types.ts`, `package.json`, `package-lock.json`, `tsconfig.json`, `.github/**`, `AGENTS.md` | spoločné |
+Etapu 1 robí celú Claude. Od etapy 2 si úlohu z TASKS.md vezme ten, komu ju pridelí vlastník repozitára, a počas nej vlastní súbory, ktoré sú pri nej uvedené. `src/engine/**` mení naraz iba jeden agent. `src/game/types.ts`, `package.json`, `package-lock.json`, `tsconfig.json`, `.github/**` a `AGENTS.md` sú spoločné.
 
 - Cudzí súbor nemeň. Keď v ňom nájdeš chybu, zapíš ju do TASKS.md do časti Nálezy s postupom, ako ju zopakovať.
 - Spoločný súbor meň v samostatnom malom PR, ktoré nerobí nič iné. Druhý agent si ho potom stiahne z `main`.

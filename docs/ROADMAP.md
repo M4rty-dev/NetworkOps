@@ -2,8 +2,8 @@
 
 | Etapa | Obsah | Stav |
 |---|---|---|
-| 1 | engine, IOS a Linux terminál, rozhranie, 20 incidentov, hodnotenie, ukladanie, desktop | rozpracovaná |
-| 2 | IPv6 a NDP, DHCP, DNS, TCP, Windows terminál, plný sandbox, adaptívne učenie | nezačatá |
+| 1 | engine, IOS a Linux terminál, rozhranie, 20 incidentov, hodnotenie, ukladanie, desktop, Packet Analyzer, sandbox, adaptívny výber | hotová |
+| 2 | IPv6 a NDP, DHCP, DNS, TCP, Windows terminál, subnetting, výklad a testy k modulom | nezačatá |
 | 3 | VLAN, trunking, inter-VLAN routing, STP, EtherChannel, WLAN | nezačatá |
 | 4 | ACL, NAT a PAT, OSPF, FHRP, L2 bezpečnosť, monitoring, automatizácia, veľké topológie | nezačatá |
 

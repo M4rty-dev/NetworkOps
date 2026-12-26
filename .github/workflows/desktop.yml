@@ -1,0 +1,36 @@
+name: desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['src/**', 'desktop/**', 'package.json', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx vite build
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npx playwright test desktop
+      - if: runner.os == 'Windows'
+        run: npx playwright test desktop
+      - run: npx electron-builder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: networkops-${{ runner.os }}
+          path: |
+            release/*.exe
+            release/*.AppImage
+          retention-days: 30

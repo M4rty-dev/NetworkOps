@@ -1,14 +1,15 @@
 # Architektúra
 
-TypeScript, React, Vite. Desktop bude Electron nad tým istým kódom.
+TypeScript, React, Vite. Desktop je Electron nad tým istým kódom.
 
 ```
 src/engine    simulácia siete a terminály, bez Reactu a bez DOM
-src/content   dáta: topológie, príčiny, moduly, neskôr incidenty a príkazy
+src/content   dáta: topológie, príčiny, incidenty, príkazy, moduly, pojmy
 src/game      hodnotenie, profil, ukladanie, výber incidentov
-src/ui        rozhranie (zatiaľ neexistuje)
-desktop       Electron (zatiaľ neexistuje)
+src/ui        rozhranie
+desktop       Electron: okno, menu a zálohy
 tests         vitest
+e2e           testy v prehliadači a v Electrone
 ```
 
 Závislosti idú jedným smerom: `ui` → `game` → `content` → `engine`. Engine nevie, že existujú incidenty.
@@ -38,8 +39,25 @@ Príkaz, ktorý simulátor nepozná, to povie. Výstup sa nikdy nevymýšľa.
 
 ## Topológie a incidenty
 
-`TOPO[id](seed)` postaví zdravú sieť. Zariadenia majú úlohy (`users`, `server`, `r`, `sw`), poruchy pracujú s úlohami, nie s názvami. Incident bude dvojica šablóna a semienko, takže sa vždy postaví rovnako.
+`TOPO[id](seed)` postaví zdravú sieť. Zariadenia majú úlohy (`users`, `server`, `r`, `sw`), poruchy pracujú s úlohami, nie s názvami. Incident je dvojica šablóna a semienko, takže sa vždy postaví rovnako.
 
 ## Spoločné typy
 
-`src/game/types.ts` je dohoda medzi vetvami: profil, ticket, výsledok, položka príkazu a rozhranie desktopu.
+`src/game/types.ts` opisuje profil, ticket, výsledok, položka príkazu a rozhranie desktopu.
+
+Nový incident je jeden záznam v `TEMPLATES`: topológie, príčina, náročnosť, potrebné vedomosti, texty, nápovedy a funkcia, ktorá sieť pokazí. K poruche patrí `gone` (je preč?) a `fix` (postup opravy). Test postaví každú šablónu z viacerých semienok, overí, že niečo naozaj prestalo fungovať, a opraví ju iba príkazmi cez terminál.
+
+## Hodnotenie
+
+`evaluate` beží na kópii siete. Rozhoduje, či je porucha preč a či prešli všetky kontroly, nie ktorým príkazom sa to podarilo. Vhodné príkazy sú v `causes.ts` ako `evidence`, stačí ktorýkoľvek z nich.
+
+## Rozhranie
+
+- `Session` (`src/ui/session.ts`) drží živú sieť, terminály, zachytávanie a záznam postupu. Posúva simulovaný čas podľa skutočného, čakajúce príkazy zobudí presne v čase udalosti.
+- `Term` (`src/ui/term.ts`) je editor riadku nad xterm.js. Vlastní svoj DOM prvok, preto prežije presun panela aj oddelenie do okna.
+- `app` (`src/ui/app.ts`) spája profil, incident a sandbox a každých 5 sekúnd ukladá.
+- V režimoch Independent a Assessment topológia neukazuje stav liniek, iba dokumentáciu.
+
+## Desktop
+
+Rozhranie beží v sandboxe bez prístupu k Node a cez vlastný protokol `app://`. Preload mu dá iba uloženie, zoznam a načítanie zálohy. Hlavný proces overuje pôvod volania aj názov súboru. Simulácia sa hlavného procesu nedotýka.

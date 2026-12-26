@@ -18,7 +18,7 @@ export class Term {
   private gen: Gen | null = null; private cancel: (() => void) | null = null; private pages: string[] = []; private ask = ''; private ahead: string[] = []
   constructor(private s: Session, readonly dev: string, readonly id: string) {
     this.el.className = 'term'; this.x = new Terminal({ fontFamily: "'IBM Plex Mono', monospace", fontSize: size, lineHeight: 1.18, cursorBlink: true, scrollback: 5000, theme: THEME, convertEol: false, allowProposedApi: true }); this.x.loadAddon(this.fa); all.add(this); this.sh = s.shell(dev)
-    this.x.onData(d => this.data(d)); this.x.attachCustomKeyEventHandler(e => !(e.altKey && !e.ctrlKey && /^[a-z0-9]$/i.test(e.key)) && !(e.key === 'F11') && !((e.ctrlKey || e.metaKey) && e.key === 'c' && this.x.hasSelection()))
+    this.x.onData(d => this.data(d)); this.x.attachCustomKeyEventHandler(e => !(e.altKey && !e.ctrlKey && /^[a-z0-9]$/i.test(e.key)) && e.key !== 'F11' && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') && !((e.ctrlKey || e.metaKey) && e.key === 'c' && this.x.hasSelection()))
     const d = s.net.dev(dev); if (isIos(d)) { this.st = 'idle'; this.x.write(`\r\n\r\n${d.host} con0 is now available\r\n\r\n\r\nPress RETURN to get started.\r\n\r\n`) } else { this.x.write(nl(this.sh.banner)); this.draw() }
   }
   get title() { return this.s.net.dev(this.dev)?.host ?? this.dev }

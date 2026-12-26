@@ -2,36 +2,49 @@
 
 Simulátor na precvičovanie sieťových porúch k CCNA. Sieť sa počíta v prehliadači: každý výstup príkazu vychádza zo skutočného stavu simulovaných zariadení, nie z pripravených textov.
 
-Projekt je rozpracovaný. **Zatiaľ sa nedá spustiť ako aplikácia**, hotové je jadro a testy.
+Hotová je etapa 1: vrstvy 1 až 3 bez VLAN a IPv6. Čo presne je a čo nie je hotové, je v [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Čo funguje
 
-- engine: káble, stav rozhraní, rýchlosť a duplex, chybové počítadlá, MAC tabuľka, ARP, IPv4, statické smerovanie, longest prefix match, TTL, ICMP, MTU a fragmentácia
-- Cisco IOS CLI: režimy, skratky, pomoc cez `?`, Tab, running-config a startup-config, reload
-- Linux shell: `ip`, `ping`, `traceroute`, `ethtool`, `iperf3`, `tcpdump`
-- štyri topológie s náhodnými adresami a portmi, vrátane homelabu
-- zoznam 18 príčin porúch, moduly CCNA 1 až 3 a prehľad cieľov skúšky
+- 29 druhov incidentov s náhodnými adresami, názvami, portmi a topológiou
+- Cisco IOS a Linux terminály, viac naraz, v paneloch alebo samostatných oknách
+- topológia, čelné panely zariadení, výmena a prepájanie káblov
+- Packet Analyzer nad skutočnými rámcami simulácie
+- hodnotenie postupu, správa po vyriešení, štatistiky a kariéra
+- sandbox s vlastnými sieťami a poruchami, vrátane homelabu
+- knižnica príkazov s krátkymi úlohami, moduly CCNA 1 až 3
+- ukladanie, export a import, zálohy v desktopovej verzii
 
 ## Čo ešte nie je
 
-- rozhranie, incidenty, hodnotenie, ukladanie progresu, desktopová verzia
-- IPv6, DHCP, DNS, VLAN, STP, EtherChannel, ACL, NAT, OSPF
+IPv6, TCP, DHCP, DNS, VLAN, STP, EtherChannel, WLAN, ACL, NAT, OSPF a Windows terminál. Plán je v [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Presný stav je v [TASKS.md](TASKS.md), plán v [docs/ROADMAP.md](docs/ROADMAP.md).
+## Spustenie
 
-## Spustenie testov
+Treba Node 22 alebo novší.
 
 ```
-npm ci
-npm run check
+npm ci              nainštaluje presné verzie z package-lock.json
+npm run dev         vývojový server v prehliadači
+npm run desktop     zostaví aplikáciu a otvorí ju v Electrone
+npm run dist        inštalátor alebo AppImage pre aktuálny systém, výsledok je v release/
+npm run build:single  jeden HTML súbor, ktorý beží aj bez servera
 ```
 
-`npm ci` nainštaluje presné verzie z package-lock.json. `npm run check` skontroluje typy a spustí testy. Treba Node 22 alebo novší.
+Hotové balíky pre Windows a Linux zostavuje workflow `desktop`, sú pri jeho behu v časti Artifacts. Inštalátor nie je podpísaný, Windows preto pri spustení zobrazí upozornenie.
+
+## Testy
+
+```
+npm run check       typy a testy engine, incidentov a hodnotenia
+npm run e2e         testy v prehliadači, najprv npx playwright install chromium
+```
 
 ## Dokumentácia
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ako je to postavené
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) čo má aplikácia vedieť
+- [docs/COVERAGE.md](docs/COVERAGE.md) čo zo zadania je hotové
 - [docs/MODEL.md](docs/MODEL.md) čo je v simulácii zjednodušené
 - [AGENTS.md](AGENTS.md) pravidlá pre agentov a vetvy
 
