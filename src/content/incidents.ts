@@ -6,12 +6,13 @@ import type { Priority } from '../game/types'
 import type { CauseId } from './causes'
 import { addrOf, docOf, S, TOPO, warm, type Doc, type Topo, type TopoId } from './topologies'
 import { MORE } from './incidents2'
+import { MORE2 } from './incidents3'
 import { notesOf, prepare, type Prep } from './setup'
 import type { Addr } from '../engine/ip6'
 import { sshLogin } from '../engine/services'
 
 /** Krok opravy: príkazy v termináli zariadenia alebo zásah do kábla */
-export type Fix = { dev: string; lines: string[]; /** odpovede na otázky príkazov, napríklad heslo */ answers?: string[] } | { cable: string; op: 'plug' | 'new' }
+export type Fix = { dev: string; lines: string[]; /** odpovede na otázky príkazov, napríklad heslo */ answers?: string[] } | { cable: string; op: 'plug' | 'new' } | { /** nastavenie v správe AP alebo WLC */ gui: string; text: string; set: (n: Net) => void }
 export interface Fault { cause: CauseId; /** iné pomenovania, ktoré sú pri tejto poruche tiež správne */ accept?: CauseId[]; /** zariadenia, kde sa dá príčina nájsť alebo opraviť */ device: string[]; detail: string; gone: (n: Net) => boolean; fix: Fix[] }
 /** ip: ping, mbps: rýchlosť; to: ping cez IPv4 alebo IPv6, s port je to TCP spojenie, closed znamená, že port má byť zatvorený; name: najprv preklad cez DNS */
 export interface Check { from: string; ip?: number; to?: Addr; name?: string; port?: number; closed?: true; /** meno a heslo, s ktorými má prejsť prihlásenie cez SSH */ login?: [string, string]; what: string; mbps?: number }
@@ -94,12 +95,12 @@ export const TEMPLATES: Template[] = [
   { id: 'multi-user', topo: ALL, cause: 'cable', level: 3, prio: 'P3', needs: ['physical', 'gateway', 'linux', 'ios'], title: 'Problém sa po oprave nevyriešil', impact: 'Jeden používateľ nemôže pracovať.', info: ['Stanica sa presúvala a zároveň prenastavovala.', 'Príčin môže byť viac.'], text: t => [`${who(t)} po presune nemá sieť. Kolega už niečo skúšal, bez výsledku.`], hints: ['Po odstránení prvej poruchy testuj znova od začiatku.', 'Postupuj zdola: linka, adresa, gateway.'], make: t => [F.unplug(t, t.users[0]), F.gwMissing(t, t.users[0])] },
   { id: 'multi-server', topo: REM, cause: 'shutdown', level: 3, prio: 'P1', needs: ['lpm', 'routing', 'ios'], title: 'Výpadok po nočnej údržbe', impact: 'Nedostupné sú všetky interné služby.', info: ['Údržbu robili dvaja technici nezávisle od seba.', 'Príčin môže byť viac.'], text: t => [`Po nočnej údržbe nejde ${H(t, t.server)} ani ďalšie interné služby.`], hints: ['Oprava jednej poruchy nemusí stačiť.', 'Po každej zmene skontroluj show ip interface brief a show ip route.'], make: t => [F.rShut(t), F.rtHost(t)] },
 ]
-TEMPLATES.push(...MORE)
+TEMPLATES.push(...MORE, ...MORE2)
 export const template = (id: string) => TEMPLATES.find(t => t.id === id)!
 
 /** Zo šablóny a semienka postaví vždy ten istý incident. */
 export const build = (id: string, topo: TopoId, seed: number): Scenario => {
-  const T = template(id), t = TOPO[topo](seed), r = new Rng(seed ^ 0x51ed270b), n = t.net; if (T.prep) prepare(t, T.prep, new Rng(seed ^ 0x2f6e2b1)); warm(t); const healthy = structuredClone(n.s), doc = { ...docOf(n), ...(T.prep ? { notes: notesOf(T.prep) } : {}) }, checks = checksOf(t).concat(T.extra?.(t) ?? []), f = T.make(t, r), faults = Array.isArray(f) ? f : [f]
+  const T = template(id), t = TOPO[topo](seed), r = new Rng(seed ^ 0x51ed270b), n = t.net; if (T.prep) prepare(t, T.prep, new Rng(seed ^ 0x2f6e2b1)); warm(t); const healthy = structuredClone(n.s), doc = { ...docOf(n), ...(T.prep || t.notes ? { notes: [...(t.notes ?? []), ...notesOf(T.prep ?? [])] } : {}) }, checks = checksOf(t).concat(T.extra?.(t) ?? []), f = T.make(t, r), faults = Array.isArray(f) ? f : [f]
   if (T.id !== 'unsaved') for (const d of n.s.devs) d.startup = cfgOf(d)
   n.refresh(); for (const d of n.s.devs) if (d.kind === 'linux') { d.arp = []; for (const i of d.ifs) if (n.link(d, i).up) n.announce(d, i) } n.advance(500); for (const c of checks) { if (c.ip === undefined) test(n, c, true); else if (c.mbps) n.flow(n.dev(c.from), c.ip, 20); else n.echo(n.dev(c.from), c.ip, { wait: 1000 }) } n.advance(5000)
   return { template: T, topo: t, seed, healthy, broken: structuredClone(n.s), doc, faults, checks, text: r.pick(T.text(t)), reporter: who(t) }

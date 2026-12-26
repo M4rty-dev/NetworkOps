@@ -1,14 +1,10 @@
-/** Výklad a testové otázky k modulom CCNA 1. Praktické úlohy sú v labs.ts, výpočty v drill.ts. */
-export interface Section { h: string; p: string[]; table?: { head: string[]; rows: string[][] }; pre?: string }
-/** Prvá možnosť je správna, poradie sa mieša až pri zobrazení. */
-export interface Question { id: string; q: string; a: string[]; why: string; topic: string }
-export interface Lesson { module: string; goal: string; sections: Section[]; quiz: Question[] }
-const s = (h: string, ...p: string[]): Section => ({ h, p })
-const tab = (h: string, p: string, head: string, ...rows: string[]): Section => ({ h, p: p ? [p] : [], table: { head: head.split('|'), rows: rows.map(r => r.split('|')) } })
-const code = (h: string, p: string, pre: string): Section => ({ h, p: [p], pre })
-const quiz = (m: string, t: string): Question[] => t.trim().split('\n').map((l, k) => { const x = l.split('|').map(y => y.trim()), topic = x.shift()!, why = x.pop()!; return { id: `${m}-${k + 1}`, topic, q: x[0], a: x.slice(1), why } })
+/** Výklad a testové otázky k modulom 9 až 17 z CCNA 1, ostatné sú v lessons1.ts a lessons2.ts. Praktické úlohy sú v labs.ts, výpočty v drill.ts. */
+import { code, quiz, s, tab, type Lesson } from './lessonkit'
+import { LESSONS1 } from './lessons1'
+import { LESSONS2 } from './lessons2'
+export type { Lesson, Question, Section } from './lessonkit'
 
-export const LESSONS: Lesson[] = [
+export const LESSONS: Lesson[] = [...LESSONS1, ...LESSONS2,
   { module: 'c1.9', goal: 'Vieš, ako zariadenie zistí MAC adresu k IPv4 aj IPv6 adrese, a nájdeš poruchu v ARP alebo Neighbor Discovery.', sections: [
     s('Dve adresy v jednom rámci', 'IP adresa určuje konečný cieľ a cestou sa nemení. MAC adresa určuje iba ďalšie zariadenie v tej istej LAN a každý router ju prepíše.', 'Ak je cieľ v tvojej sieti, rámec má MAC adresu cieľa. Ak je v inej sieti, rámec má MAC adresu default gateway, ale IP adresa cieľa zostáva.'),
     s('ARP pre IPv4', 'Zariadenie najprv pozrie ARP cache. Keď tam záznam nie je, pošle ARP Request ako broadcast na ff:ff:ff:ff:ff:ff s otázkou, kto má danú IPv4 adresu. Odpovie iba jej majiteľ, ARP Reply ide ako unicast.', 'Router broadcast ďalej nepustí. Preto sa ARP nikdy nepýta na adresu v inej sieti, pýta sa na gateway.'),

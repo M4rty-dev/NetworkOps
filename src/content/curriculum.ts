@@ -14,7 +14,7 @@ const sk = (id: string, name: string, modules: string, sim = true): Skill => ({ 
 export const SKILLS: Skill[] = [
   sk('physical', 'Fyzická vrstva a káble', 'c1.4'), sk('ethernet', 'Ethernet a MAC adresy', 'c1.6 c1.7'), sk('switching', 'Switching a MAC tabuľka', 'c1.7 c2.2'), sk('duplex', 'Rýchlosť a duplex', 'c1.7'), sk('ipv4', 'IPv4 paket a adresa', 'c1.8 c1.11'), sk('subnet', 'Masky a subnetting', 'c1.11'), sk('arp', 'ARP', 'c1.9'), sk('ndp', 'Neighbor Discovery', 'c1.9 c1.12'), sk('ipv6', 'IPv6 adresácia a SLAAC', 'c1.12'), sk('gateway', 'Default gateway', 'c1.8'), sk('routing', 'Smerovacia tabuľka a statické cesty', 'c1.8 c2.14 c2.15'), sk('lpm', 'Longest Prefix Match', 'c1.8 c2.14'), sk('icmp', 'ICMP, TTL a traceroute', 'c1.8 c1.13'), sk('mtu', 'MTU a fragmentácia', 'c1.8'), sk('ios', 'Cisco IOS CLI', 'c1.2'), sk('router', 'Konfigurácia routera', 'c1.10'), sk('linux', 'Linux networking', ''), sk('wireshark', 'Wireshark a analýza paketov', ''),
   sk('tcp', 'TCP, UDP a porty', 'c1.14'), sk('dns', 'DNS', 'c1.15'), sk('dhcp', 'DHCP', 'c1.15 c2.7'), sk('ssh', 'SSH a vzdialená správa', 'c1.16 c2.1'), sk('security', 'Heslá a zabezpečenie zariadení', 'c1.16'), sk('smallnet', 'Malá sieť a postup pri poruchách', 'c1.17'),
-  sk('vlan', 'VLAN a trunking', 'c2.3', false), sk('stp', 'STP', 'c2.5', false), sk('ether', 'EtherChannel', 'c2.6', false), sk('nat', 'NAT a PAT', 'c3.6', false), sk('acl', 'ACL', 'c3.4 c3.5', false), sk('ospf', 'OSPF', 'c3.1 c3.2', false),
+  sk('vlan', 'VLAN a trunking', 'c2.3'), sk('intervlan', 'Inter-VLAN routing', 'c2.4'), sk('stp', 'STP a RSTP', 'c2.5'), sk('ether', 'EtherChannel', 'c2.6'), sk('dhcp6', 'SLAAC a DHCPv6', 'c2.8'), sk('fhrp', 'FHRP a HSRP', 'c2.9'), sk('lansec', 'Hrozby v LAN', 'c2.10'), sk('swsec', 'Zabezpečenie switcha', 'c2.11'), sk('wlan', 'Princípy WLAN', 'c2.12'), sk('wlancfg', 'Konfigurácia WLAN', 'c2.13'), sk('static6', 'Statické cesty IPv6', 'c2.15'), sk('rtts', 'Diagnostika statických ciest', 'c2.16'), sk('nat', 'NAT a PAT', 'c3.6', false), sk('acl', 'ACL', 'c3.4 c3.5', false), sk('ospf', 'OSPF', 'c3.1 c3.2', false),
 ]
 /** Moduly, z ktorých sú potrebné vedomosti, napríklad CCNA 1: 4, 7 */
 export const modulesOf = (needs: string[]) => { const m = [...new Set(needs.flatMap(n => SKILLS.find(s => s.id === n)?.modules.slice(0, 1) ?? []))].map(x => x.split('.')), c = [...new Set(m.map(x => x[0]))].sort(); return c.map(k => `CCNA ${k[1]}, modul ${m.filter(x => x[0] === k).map(x => +x[1]).sort((a, b) => a - b).join(', ')}`).join('; ') }
@@ -31,26 +31,26 @@ export const EXAMS: { id: string; name: string; when: string; topics: Topic[] }[
 1.1|Poruchy rozhraní a káblov|part|metalické káble, bez optiky
 1.2|Hypervisory, VM a kontajnery|plan|etapa 4
 1.3|IPv4 adresácia a subnetting|sim|výpočty, VLSM úlohy a incidenty
-1.4|IPv6 adresácia|sim|GUA, LLA, SLAAC, EUI-64, bez DHCPv6
-1.5|Wireless princípy|plan|etapa 3
-1.6|Konektivita klientov|part|káblové Linux a Windows stanice
-1.7|DHCPv4|part|server a klient, bez relay
-2.1|Prepojenia switchov a routerov|part|L2 a L3 porty bez trunkov a EtherChannel
-2.2|Pripojenie koncových zariadení|part|bez VLAN a PoE
-2.3|CDP a LLDP|part|iba CDP
+1.4|IPv6 adresácia|sim|GUA, LLA, SLAAC, EUI-64, DHCPv6
+1.5|Wireless princípy|sim|pásma, kanály, signál, zabezpečenie, CAPWAP
+1.6|Konektivita klientov|sim|Linux a Windows, kábel aj Wi-Fi
+1.7|DHCPv4|sim|server, klient a relay
+2.1|Prepojenia switchov a routerov|sim|trunky, L2 EtherChannel, routed porty; bez L3 EtherChannel
+2.2|Pripojenie koncových zariadení|part|access a voice VLAN, bez PoE
+2.3|CDP a LLDP|sim|zoznam susedov, vypnutie na porte
 2.4|Diagnostika cez show, ping, traceroute a zachytávanie|sim|
-2.5|Rapid PVST+|plan|etapa 3
+2.5|Rapid PVST+|sim|root bridge, úlohy portov, PortFast, BPDU a Root Guard
 3.1|Čítanie smerovacej tabuľky|sim|connected, local, static, IPv4 aj IPv6
-3.2|Statické cesty|part|IPv4 vrátane floating, IPv6 bez incidentov s floating
+3.2|Statické cesty|sim|default, floating a host route, IPv4 aj IPv6
 3.3|OSPFv2 a OSPFv3|plan|etapa 4
-3.4|HSRP a VRRP|plan|etapa 4
-4.1|Lokálni používatelia a AAA|part|lokálni používatelia, bez AAA serverov
+3.4|HSRP a VRRP|part|HSRP v1 a v2, VRRP iba vo výklade
+4.1|Lokálni používatelia a AAA|part|lokálni používatelia, RADIUS iba pre Wi-Fi
 4.2|SFTP a SCP|plan|zatiaľ nezaradené
 4.3|NAT a PAT|plan|etapa 4
 4.4|DNS záznamy|sim|A, AAAA, CNAME
 4.5|IPsec VPN|plan|etapa 4
 4.6|IPv4 ACL|plan|etapa 4
-4.7|L2 bezpečnosť|plan|etapa 4
+4.7|L2 bezpečnosť|sim|port security, DHCP snooping, DAI, BPDU Guard
 5.1|Agentic AI v prevádzke siete|plan|etapa 4
 5.2|Prompty pre generatívnu AI|plan|etapa 4
 5.3|Spôsoby správy siete|plan|etapa 4
@@ -67,18 +67,18 @@ export const EXAMS: { id: string; name: string; when: string; topics: Topic[] }[
 1.7|Privátne adresy|part|v topológiách
 1.8 až 1.9|IPv6|sim|bez anycast
 1.10|IP nastavenia klientov|part|Linux a Windows, bez macOS
-1.11|Wireless princípy|plan|etapa 3
+1.11|Wireless princípy|sim|pásma, kanály, signál, šifrovanie
 1.12|Virtualizácia|plan|etapa 4
 1.13|Princípy switchingu|sim|
-2.1 až 2.2|VLAN a trunky|plan|etapa 3
-2.3|CDP a LLDP|part|iba CDP
-2.4 až 2.5|EtherChannel a STP|plan|etapa 3
-2.6 až 2.9|WLAN a správa zariadení|plan|etapa 3
+2.1 až 2.2|VLAN a trunky|sim|access, voice, 802.1Q, native, DTP, inter-VLAN
+2.3|CDP a LLDP|sim|
+2.4 až 2.5|EtherChannel a STP|part|LACP, PAgP, Rapid PVST+; bez L3 EtherChannel
+2.6 až 2.9|WLAN a správa zariadení|sim|samostatné AP, WLC, RADIUS, webová správa
 3.1|Smerovacia tabuľka|sim|
 3.2|Rozhodovanie routera|sim|longest match a administrative distance
-3.3|Statické smerovanie|part|IPv4 a IPv6
-3.4 až 3.5|OSPFv2 a FHRP|plan|etapa 4
+3.3|Statické smerovanie|sim|IPv4 a IPv6 vrátane floating
+3.4 až 3.5|OSPFv2 a FHRP|part|iba FHRP, OSPF v etape 4
 4.1 až 4.9|IP služby|part|DHCP, DNS a SSH, zvyšok v etape 4
-5.1 až 5.10|Bezpečnosť|part|heslá a prístup na zariadenie, zvyšok v etape 4
+5.1 až 5.10|Bezpečnosť|part|heslá, prístup, L2 ochrany a WPA2, bez ACL a VPN
 6.1 až 6.7|Automatizácia|plan|etapa 4`) },
 ]

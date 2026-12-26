@@ -43,7 +43,7 @@ export class Session {
   wait(ok: () => boolean, max: number, go: () => void) { const w = { ok, end: this.net.s.t + max, go }; this.waits.push(w); return () => { this.waits = this.waits.filter(x => x !== w) } }
 
   dev(id: string): Device | undefined { return this.net.dev(id) }
-  shell(dev: string) { const f = (r: Ran) => { this.log.push({ at: Math.round(this.elapsed), type: 'command', dev: r.dev, host: r.host, line: r.line, cmd: r.cmd, kind: r.kind, ok: r.ok }); this.lastCmd = r; this.onRan(r); this.emit() }; return shellFor(this.net, dev, f) }
+  shell(dev: string) { const f = (r: Ran) => { this.log.push({ at: Math.round(this.elapsed), type: 'command', dev: r.dev, host: r.host, line: r.line, cmd: r.cmd, kind: r.kind, ok: r.ok }); if (r.mode !== 'web') this.lastCmd = r; this.onRan(r); this.emit() }; return shellFor(this.net, dev, f) }
   open(dev: string, id?: string) { const t = new Term(this, dev, id ?? `t${++this.n}-${dev}-${Date.now().toString(36)}`); this.terms.push(t); this.emit(); return t }
   term(id: string, dev: string) { return this.terms.find(t => t.id === id) ?? (this.net.dev(dev) ? this.open(dev, id) : null) }
   close(id: string) { const t = this.terms.find(x => x.id === id); if (t) { t.dispose(); this.terms = this.terms.filter(x => x !== t); this.emit() } }

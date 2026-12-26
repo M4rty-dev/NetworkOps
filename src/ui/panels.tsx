@@ -9,14 +9,17 @@ import { isIos, shortIf } from '../engine/net'
 import type { Device } from '../engine/types'
 import { str } from '../engine/ip'
 import { app, MODE, useApp } from './app'
-import { ledOf, PH, Plate, PW } from './faceplate'
+import { isPc, ledOf, PH, Plate, PW } from './faceplate'
 import { clock, useSession, type Session } from './session'
 import type { Term } from './term'
 
 export const TermView = ({ t, focus }: { t: Term; focus?: boolean }) => { const r = useRef<HTMLDivElement>(null); useEffect(() => { const el = r.current!; t.mount(el); const o = new ResizeObserver(() => t.fit()); o.observe(el); if (focus) t.focus(); return () => o.disconnect() }, [t]); return <div className="term-box" ref={r} onMouseDown={() => setTimeout(() => t.focus())} /> }
 
 export const osOf = (d: Device) => isIos(d) ? 'ios' as const : d.os === 'win' ? 'win' as const : 'linux' as const
-const LINK: Record<string, string> = { ok: 'linka funguje', admin: 'port je vypnutý v konfigurácii', nocable: 'bez signálu', peer: 'druhá strana je vypnutá', speed: 'rozdielna rýchlosť', off: 'zariadenie je vypnuté' }
+const LINK: Record<string, string> = { ok: 'linka funguje', admin: 'port je vypnutý v konfigurácii', nocable: 'bez signálu', peer: 'druhá strana je vypnutá', speed: 'rozdielna rýchlosť', off: 'zariadenie je vypnuté', err: 'port vypla ochrana (err-disabled)', radio: 'karta nie je pripojená k žiadnej sieti' }
+/** Úloha portu switcha na vrstve 2, v režimoch so živým stavom */
+const l2text = (s: Session, d: Device, i: Device['ifs'][number]) => { if (d.kind !== 'switch' || i.l3) return ''; const w = s.net.l2.sw(d), p = s.net.l2.port(d, i); if (!p?.up) return ''; const V = [...w.vl].filter(v => s.net.l2.carries(w, p, v)).sort((a, b) => a - b), b = V.filter(v => s.net.l2.fwd(w, p, v) !== 'FWD'); return (p.trunk ? `, trunk, VLAN ${V.join(', ') || 'žiadna'}` : `, access VLAN ${p.acc}`) + (b.length ? `, STP blokuje VLAN ${b.join(', ')}` : '') }
+const wtext = (s: Session, d: Device) => { const w = d.ifs[0]?.wifi, a = w?.as; return !w ? '' : a ? `Pripojené k sieti ${a.ssid} cez ${s.net.dev(a.ap).host}, ${a.band} GHz.` : w.ssid ? `Sieť ${w.ssid}: ${w.why ?? 'nepripojené'}.` : 'Nepripojené k žiadnej sieti.' }
 /** Podrobnosti vybraného zariadenia alebo kábla a fyzické zásahy */
 export function Inspector({ s, open, edit }: { s: Session; open: (dev: string) => void; edit?: { remove: () => void } }) {
   useSession(s); const [port, setPort] = useState<string | null>(null), sel = s.selected, { net } = s; useEffect(() => setPort(null), [sel?.id]); useEffect(() => { if (sel?.type === 'cable' && s.kind === 'incident') s.inspect(sel.id) }, [sel?.id])
@@ -26,10 +29,10 @@ export function Inspector({ s, open, edit }: { s: Session; open: (dev: string) =
       <p>{c.plugged ? 'Konektory sú na oboch stranách zasunuté.' : 'Konektor nie je zasunutý.'}{c.plugged && ' Kvalitu kábla očami nezistíš, pozri počítadlá chýb.'}</p>
       <div className="row">{c.plugged ? <button onClick={() => s.cable(c.id, 'unplug')}>Odpojiť</button> : <button className="main" onClick={() => s.cable(c.id, 'plug')}>Zapojiť</button>}<button onClick={() => s.cable(c.id, 'new')}>Vymeniť kábel</button>{s.kind === 'lab' && <button onClick={() => s.cable(c.id, 'damage')} disabled={c.noise > 0}>Poškodiť kábel</button>}{edit && <button className="danger" onClick={edit.remove}>Odstrániť</button>}</div></aside> }
   const d = net.dev(sel.id); if (!d) return null; const i = port ? net.ifc(d, port) : null, l = i && net.link(d, i), cab = i && net.cableAt(d, i), doc = s.scenario?.doc ?? null
-  return <aside className="insp wide"><header><h3>{d.host}</h3><span>{d.model}</span><button className="x" onClick={shut} aria-label="Zavrieť">×</button></header><svg viewBox={d.kind === 'linux' && !d.model.startsWith('Server') ? `100 -140 240 200` : `-4 -4 ${PW + 8} ${PH + 8}`} className="plate-big"><Plate d={d} net={net} busy={s.busy} port={port} onPort={setPort} /></svg>
-    {i && l ? <p><b className="mono">{shortIf(i.name)}</b> {s.live ? LINK[l.why] : l.up ? 'kontrolka svieti' : 'kontrolka nesvieti'}{cab ? `, kábel ${s.cableText(cab.id)}` : ', nič nie je pripojené'}{i.desc ? `, popis „${i.desc}“` : ''}. {cab && <button className="link" onClick={() => { s.selected = { type: 'cable', id: cab.id }; s.emit() }}>Ukázať kábel</button>}</p> : d.ifs.some(x => !x.virt) && d.kind !== 'linux' && <p className="dim">Klikni na port, ukáže sa, kam vedie.</p>}
-    {doc && <p className="dim">Podľa dokumentácie: {doc.devices.filter(x => x.host === d.host).map(x => `${x.ifn} ${[x.ip, x.ip6].filter(Boolean).join(', ')}`).join('; ') || 'bez adresy'}.</p>}
-    <div className="row">{d.kind !== 'cloud' && <button className="main" onClick={() => open(d.id)}>Otvoriť terminál</button>}{d.kind === 'cloud' && <span className="dim">Zariadenie poskytovateľa, nemáš naň prístup.</span>}{edit && <button className="danger" onClick={edit.remove}>Odstrániť</button>}</div></aside>
+  return <aside className="insp wide"><header><h3>{d.host}</h3><span>{d.model}</span><button className="x" onClick={shut} aria-label="Zavrieť">×</button></header><svg viewBox={isPc(d) ? `100 -140 240 200` : `-4 -4 ${PW + 8} ${PH + 8}`} className="plate-big"><Plate d={d} net={net} busy={s.busy} port={port} onPort={setPort} /></svg>
+    {i && l ? <p><b className="mono">{shortIf(i.name)}</b> {s.live ? LINK[l.why] + l2text(s, d, i) : l.up ? 'kontrolka svieti' : 'kontrolka nesvieti'}{i.wifi ? '' : cab ? `, kábel ${s.cableText(cab.id)}` : ', nič nie je pripojené'}{i.desc ? `, popis „${i.desc}“` : ''}. {cab && <button className="link" onClick={() => { s.selected = { type: 'cable', id: cab.id }; s.emit() }}>Ukázať kábel</button>}</p> : d.ifs.some(x => !x.virt) && d.kind !== 'linux' && <p className="dim">Klikni na port, ukáže sa, kam vedie.</p>}
+    {s.live && d.ifs[0]?.wifi && <p>{wtext(s, d)}</p>}{doc && <p className="dim">Podľa dokumentácie: {doc.devices.filter(x => x.host === d.host).map(x => `${x.ifn} ${[x.ip, x.ip6].filter(Boolean).join(', ')}`).join('; ') || 'bez adresy'}.</p>}
+    <div className="row">{d.kind !== 'cloud' && <button className="main" onClick={() => open(d.id)}>{d.wl ? 'Otvoriť webovú správu' : 'Otvoriť terminál'}</button>}{d.kind === 'cloud' && <span className="dim">Zariadenie poskytovateľa, nemáš naň prístup.</span>}{edit && <button className="danger" onClick={edit.remove}>Odstrániť</button>}</div></aside>
 }
 
 export const Ticket = ({ s }: { s: Session }) => { useSession(s); const t = s.ticket!, sc = s.scenario!; return <div className="ticket scroll"><div className="tk-head"><span className={'prio ' + t.priority}>{t.priority}</span><b className="mono">{t.id}</b><span>V riešení</span></div><h2>{sc.template.title}</h2><p className="body">{sc.text}</p>
@@ -38,7 +41,7 @@ export const Ticket = ({ s }: { s: Session }) => { useSession(s); const t = s.ti
 /** Nápovedy po krokoch. Riešenie je až posledné. */
 export function Hints({ s }: { s: Session }) {
   const sc = s.scenario, how = app.p.settings.hints; if (!sc || !s.live || s.kind !== 'incident') return null; if (how === 'none') return <p className="dim">Nápovedy sú v nastaveniach vypnuté.</p>
-  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : `${s.net.dev(f.dev).host}: ${[...f.lines, ...(f.answers ?? [])].join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
+  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : 'gui' in f ? `${s.net.dev(f.gui).host}: ${f.text}` : `${s.net.dev(f.dev).host}: ${[...f.lines, ...(f.answers ?? [])].join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
   return <div className="hints"><h4>Nápoveda</h4>{all.slice(0, n).map((h, k) => <p key={k}>{h}</p>)}{n < all.length && <button onClick={() => s.hint(all[n])}>{n === 0 ? 'Naznačiť oblasť' : n === 1 ? 'Odporučiť príkaz' : 'Ukázať riešenie'}</button>}<p className="dim">Každá nápoveda zníži body za diagnostiku o 3.</p></div>
 }
 

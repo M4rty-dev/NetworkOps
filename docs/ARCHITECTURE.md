@@ -35,13 +35,21 @@ Protokoly sú v samostatných triedach nad `Net`:
 |---|---|
 | `ip6.ts`, `v6.ts` (`net.v6`) | IPv6 adresy, Neighbor Discovery, SLAAC, DAD, smerovanie |
 | `tcp.ts` (`net.tcp`) | spojenia, handshake, opakovanie, ukončenie |
-| `services.ts` (`net.svc`) | DNS, DHCP, HTTP, SSH a Telnet |
+| `services.ts` (`net.svc`) | DNS, DHCP vrátane relay, HTTP, SSH a Telnet |
+| `l2.ts` (`net.l2`) | VLAN, trunky, DTP, EtherChannel, STP, port security, DHCP snooping, DAI |
+| `fhrp.ts` (`net.fhrp`) | HSRP |
+| `dhcp6.ts` (`net.dhcp6`) | DHCPv6 server, klient a relay |
+| `wlan.ts` (`net.wlan`) | pripojenie klientov, roaming, rušenie, CAPWAP, 802.1X |
+
+Nastavenie nových funkcií je uložené ako riadky v tvare running-config: `Iface.cfg` pre rozhranie a `Device.misc` pre celé zariadenie. `l2.ts`, `fhrp.ts` a `dhcp6.ts` z nich počítajú správanie, preto uloženie, výpis aj porovnanie konfigurácie fungujú bez ďalšieho kódu.
 
 `upgrade()` v `net.ts` doplní chýbajúce polia, aby sa načítali aj siete uložené staršou verziou.
 
 ## Terminály
 
-Terminál vyberá `shellFor` v `src/engine/shells.ts` podľa zariadenia. `Ios`, `Linux` a `Windows` majú spoločné rozhranie `Shell` v `src/engine/cli.ts`. `run()` je generátor. Posiela text, stránkovaný výstup, čakanie v simulovanom čase alebo otázku. Rozhranie si čas natiahne na skutočný, testy ho preskočia cez `exec()`.
+Terminál vyberá `shellFor` v `src/engine/shells.ts` podľa zariadenia. `Ios`, `Linux`, `Windows` a `Gui` majú spoločné rozhranie `Shell` v `src/engine/cli.ts`. `run()` je generátor. Posiela text, stránkovaný výstup, čakanie v simulovanom čase alebo otázku. Rozhranie si čas natiahne na skutočný, testy ho preskočia cez `exec()`.
+
+`Gui` (`gui.ts`) je webová správa AP a WLC. Každé tlačidlo v `src/ui/web.tsx` pošle jeden riadok, napríklad `gui wlan 2 key ...`, takže sa zapíše, vyhodnotí a otestuje rovnako ako príkaz.
 
 Každý príkaz ohlási `Ran` s poľom `cmd`, čo je príkaz bez skratiek. Hodnotenie číta iba toto pole.
 
@@ -51,18 +59,19 @@ Príkaz, ktorý simulátor nepozná, to povie. Výstup sa nikdy nevymýšľa.
 
 `TOPO[id](seed)` postaví zdravú sieť. Zariadenia majú úlohy (`users`, `server`, `r`, `sw`), poruchy pracujú s úlohami, nie s názvami. Incident je dvojica šablóna a semienko, takže sa vždy postaví rovnako.
 
-`setup.ts` pridáva k hotovej topológii IPv6, DNS, DHCP, SSH alebo Windows stanicu. Pôvodné topológie sa nemenia, preto staré tickety zostávajú rovnaké, čo stráži `tests/compat.test.ts`.
+`topologies2.ts` obsahuje siete CCNA 2: VLAN, budova s L3 switchmi, tri routery a Wi-Fi. `setup.ts` pridáva k hotovej topológii IPv6, DNS, DHCP, SSH alebo Windows stanicu. Pôvodné topológie sa nemenia, preto staré tickety zostávajú rovnaké, čo stráži `tests/compat.test.ts`.
 
 ## Moduly
 
 | Súbor | Obsah |
 |---|---|
-| `lessons.ts` | výklad a otázky, prvá možnosť je správna, poradie sa mieša pri zobrazení |
-| `labs.ts` | praktické úlohy a skúšky: príprava siete, kontroly stavu a vzorový postup |
+| `lessons.ts`, `lessons1.ts`, `lessons2.ts` | výklad a otázky, prvá možnosť je správna, poradie sa mieša pri zobrazení |
+| `labs.ts`, `labs1.ts`, `labs2.ts` | praktické úlohy a skúšky, úlohy CCNA 2 majú vlastné siete: príprava siete, kontroly stavu a vzorový postup |
+| `modules.ts` | ktoré incidenty a príkazy patria k modulu |
 | `drill.ts` | výpočty s náhodnými číslami |
 | `src/game/study.ts` | zostavenie testu, hodnotenie, zápis do profilu |
 
-Úloha beží vo vlastnej sieti, incident ani sandbox nemení. Test spustí vzorový postup každej úlohy cez terminál a overí, že na začiatku splnená nie je a na konci je.
+Úloha beží vo vlastnej sieti, incident ani sandbox nemení. Test spustí vzorový postup každej úlohy cez terminál a overí, že na začiatku splnená nie je a na konci je. `lessoncmd.test.ts` spustí každý príkaz z ukážok vo výklade.
 
 ## Spoločné typy
 

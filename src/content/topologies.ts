@@ -4,7 +4,9 @@ import { str6 } from '../engine/ip6'
 import { Rng } from '../engine/rng'
 import type { Device, Iface } from '../engine/types'
 
-export type TopoId = 'office' | 'two' | 'branch' | 'home'
+import { campusTopo, staticTopo, vlanTopo, wlanTopo } from './topologies2'
+
+export type TopoId = 'office' | 'two' | 'branch' | 'home' | 'vlan' | 'campus' | 'static' | 'wlan'
 /** Zdravá sieť a úlohy zariadení v nej. Poruchy pracujú s úlohami, nie s konkrétnymi názvami. */
 export interface Topo {
   id: TopoId; name: string; net: Net
@@ -12,10 +14,12 @@ export interface Topo {
   users: string[]; server: string; r: string; sw: string; dept: string; site: string
   /** druhý router a switch, ak ich topológia má */
   r2?: string; sw2?: string; peer?: string; internet: string; wan: string
+  /** VLAN používateľov, serverov a správy, spoločný začiatok adries a porty: prvá stanica, stanica na druhom switchi, server */
+  v?: { a: number; b: number; m: number; net: string; pa: string; pc: string; ps: string }; notes?: string[]
 }
-const DEPT = [['Financie', 'fin'], ['Ľudské zdroje', 'hr'], ['Logistika', 'log'], ['Predaj', 'sales'], ['Zákaznícka podpora', 'sup'], ['Nákup', 'proc'], ['Marketing', 'mkt'], ['Právne oddelenie', 'legal']] as const
-const SITE = [['Bratislava', 'ba'], ['Košice', 'ke'], ['Žilina', 'za'], ['Nitra', 'nr'], ['Trnava', 'tt'], ['Prešov', 'po'], ['Banská Bystrica', 'bb']] as const
-const SRV = ['srv-file', 'srv-app', 'srv-docs', 'srv-erp', 'srv-print'], PUB = '198.51.100.10'
+export const DEPT = [['Financie', 'fin'], ['Ľudské zdroje', 'hr'], ['Logistika', 'log'], ['Predaj', 'sales'], ['Zákaznícka podpora', 'sup'], ['Nákup', 'proc'], ['Marketing', 'mkt'], ['Právne oddelenie', 'legal']] as const
+export const SITE = [['Bratislava', 'ba'], ['Košice', 'ke'], ['Žilina', 'za'], ['Nitra', 'nr'], ['Trnava', 'tt'], ['Prešov', 'po'], ['Banská Bystrica', 'bb']] as const
+export const SRV = ['srv-file', 'srv-app', 'srv-docs', 'srv-erp', 'srv-print'], PUB = '198.51.100.10'
 const lan = (r: Rng, used: Set<string>): string => { for (;;) { const b = r.pick([() => `10.${r.int(1, 250)}.${r.int(0, 250)}`, () => `172.${r.int(16, 31)}.${r.int(0, 250)}`, () => `192.168.${r.int(2, 250)}`])(); const k = b.split('.').slice(0, 2).join('.'); if (!used.has(k) || b.startsWith('192')) { if (used.has(b)) continue; used.add(k); used.add(b); return b } } }
 const hosts = (r: Rng, n: number) => r.some(Array.from({ length: 180 }, (_, k) => k + 20), n)
 const ports = (r: Rng, n: number) => r.some(Array.from({ length: 22 }, (_, k) => k + 2), n).map(k => `Fa0/${k}`)
@@ -59,8 +63,8 @@ const home = (seed: number): Topo => {
   b.cable('u0:eth0', 'sw1:Fa0/1'); b.cable('srv:eth0', 'sw2:Fa0/1'); b.cable('r1:Gi0/0/0', 'sw1:Gi0/1'); b.cable('r1:Gi0/0/1', 'sw2:Gi0/1'); b.cable('r1:Gi0/1/0', 'isp:wan0')
   return { id: 'home', name: 'Homelab', net: b.done(), users: ['u0'], server: 'srv', r: 'r1', sw: 'sw1', sw2: 'sw2', dept: 'Homelab', site: 'Doma', internet: PUB, wan: 'Gi0/1/0' }
 }
-export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home }
-export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab' }
+export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home, vlan: vlanTopo, campus: campusTopo, static: staticTopo, wlan: wlanTopo }
+export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab', vlan: 'VLAN a Router-on-a-Stick', campus: 'Budova s L3 switchmi', static: 'Tri routery', wlan: 'Wi-Fi s WLC' }
 export const addrOf = (net: Net, id: string) => net.dev(id).ifs.find(i => i.ip[0])!.ip[0].a
 export const S = (net: Net, id: string) => str(addrOf(net, id))
 /** Prevádzka pred incidentom: naplní ARP a MAC tabuľky aj počítadlá skutočnými paketmi. */
@@ -76,3 +80,5 @@ export const docOf = (net: Net): Doc => ({
 })
 /** Homelab na cvičenie príkazov, navyše s Windows stanicou v LAN1 */
 export const practiceNet = (seed: number): Topo => { const t = home(seed), b = new Builder(seed); b.s = t.net.s; b.k = 500; b.host('w0', 'pc-win', '10.10.10.51/24', '10.10.10.1', { x: 520, y: 430, label: 'Windows', model: 'Workstation Windows', os: 'win' }); b.cable('w0:eth0', 'sw1:Fa0/2'); const s = b.s.devs.find(d => d.id === 'srv')!; s.zone = [{ name: 'firma.example', type: 'NS', value: 'srv-infra-01.firma.example' }, { name: 'srv-infra-01.firma.example', type: 'A', value: '10.10.20.50' }, { name: 'intranet.firma.example', type: 'CNAME', value: 'srv-infra-01.firma.example' }]; return { ...t, net: b.done() } }
+/** Sieť pre krátku úlohu ku príkazu. Bezdrôtové príkazy majú vlastnú, s AP a WLC. */
+export const exampleNet = (dev: string, seed: number): { t: Topo; dev: string } => dev === 'n0' || dev === 'n1' ? { t: TOPO.wlan(seed), dev: dev === 'n0' ? 'u0' : 'u1' } : { t: practiceNet(seed), dev }

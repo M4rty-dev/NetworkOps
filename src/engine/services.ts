@@ -1,4 +1,5 @@
 import { inNet, mask, netOf, str } from './ip'
+import { isL3 } from './l2'
 import type { Net } from './net'
 import type { Handler } from './tcp'
 import type { Addr, Device, DhcpMsg, Iface, Pool, Rec, RecType, Service, Udp } from './types'
@@ -33,7 +34,9 @@ export class Services {
   // ---- UDP ----
   /** false znamená, že na porte nikto nepočúva a odosielateľ dostane Port Unreachable. */
   udp(d: Device, src: Addr, dst: Addr, u: Udp, i?: Iface): boolean {
-    if (u.dhcp) { if (u.dp === 67) this.server(d, i, u.dhcp); else if (u.dp === 68) this.client(d, i, u.dhcp); return true }
+    if (u.hsrp) { if (i) this.net.fhrp.input(d, i, src as number, u.hsrp); return true } if (u.capwap) { this.net.wlan.capwap(d, src as number, u.capwap); return true } if (u.radius) return this.net.wlan.radius(d, src as number, dst as number, u.radius)
+    if (u.dhcp6) { this.net.dhcp6.input(d, i ?? null, src as string, u.dhcp6, u.dp); return true }
+    if (u.dhcp) { if (u.dp === 67) this.server(d, i, u.dhcp, dst as number); else if (u.dp === 68) this.client(d, i, u.dhcp); return true }
     if (u.dns?.reply) { const f = this.ask.get(u.dns.id); this.ask.delete(u.dns.id); f?.(u.dns); return true }
     if (u.dp === 53 && u.dns && this.ports(d).some(s => s.port === 53)) { this.answer(d, u.dns.q, u.dns.type, r => this.net.sendTo(d, dst, src, { udp: { sp: 53, dp: u.sp, len: 60, dns: { ...u.dns!, reply: true, ...r } } }, 60)); return true } return false
   }
@@ -62,15 +65,15 @@ export class Services {
   /** Klient: Discover, Offer, Request, Acknowledge. Bez odpovede to skúša znova, ako skutočný klient. */
   start(d: Device, i: Iface, cb?: (ok: boolean) => void, say?: Client['say']) {
     const k = d.id + i.name, c: Client = { xid: Math.floor(this.net.rnd() * 4294967296) >>> 0, st: 'DISCOVER', cb, tok: 0, say }; this.dh.set(k, c); let n = 0
-    const go = () => { if (this.dh.get(k) !== c || !i.dhcp || !this.net.link(d, i).up) return; if (n === 4) { c.cb?.(false); c.cb = undefined } c.st = 'DISCOVER'; const m: DhcpMsg = { op: 'DISCOVER', xid: c.xid, mac: i.mac, yi: 0, srv: 0 }; say?.(m, i); this.bc(d, i, 0, 68, 67, m); this.net.at(n < 4 ? 1000 * 2 ** n : 60_000, go); n++ }; this.net.at(5, go)
+    const go = () => { if (this.dh.get(k) !== c || !i.dhcp || !this.net.link(d, i).up) return; if (n === 4) { c.cb?.(false); c.cb = undefined } c.st = 'DISCOVER'; const m: DhcpMsg = { op: 'DISCOVER', xid: c.xid, mac: i.mac, yi: 0, srv: 0 }; say?.(m, i); this.bc(d, i, 0, 68, 67, m); this.net.at(n % 5 < 4 ? 1000 * 2 ** (n % 5) : 45_000, go); n++ }; this.net.at(5, go)
   }
   stop(d: Device, i: Iface) { this.dh.delete(d.id + i.name) }
   release(d: Device, i: Iface) { const a = i.ip.find(x => x.dhcp); if (a) { const g = d.routes.find(r => r.dhcp)?.nh; if (g !== undefined) this.net.sendTo(d, a.a, g, { udp: { sp: 68, dp: 67, len: 308, dhcp: { op: 'RELEASE', xid: 0, mac: i.mac, yi: a.a, srv: g } } }, 308) } this.forget(d, i) }
-  forget(d: Device, i: Iface) { this.stop(d, i); i.ip = i.ip.filter(x => !x.dhcp); d.routes = d.routes.filter(r => !r.dhcp); d.dns = d.dns.filter(x => !x.dhcp) }
+  forget(d: Device, i: Iface) { this.stop(d, i); i.ip = i.ip.filter(x => !x.dhcp); d.routes = d.routes.filter(r => !r.dhcp); d.dns = d.dns.filter(x => !(x.dhcp && typeof x.a === 'number')) }
   private client(d: Device, i: Iface | undefined, m: DhcpMsg) {
     if (!i?.dhcp) return; const k = d.id + i.name, c = this.dh.get(k); if (!c || m.xid !== c.xid || m.mac !== i.mac) return; c.say?.(m, i)
     if (m.op === 'OFFER' && c.st === 'DISCOVER') { c.st = 'REQUEST'; const r: DhcpMsg = { op: 'REQUEST', xid: c.xid, mac: i.mac, yi: m.yi, srv: m.srv }; this.net.at(1, () => { c.say?.(r, i); this.bc(d, i, 0, 68, 67, r) }) }
-    else if (m.op === 'ACK' && c.st === 'REQUEST') { this.dh.delete(k); const P = m.pool!; i.ip = [...i.ip.filter(x => !x.dhcp), { a: m.yi, p: P.p, dhcp: true }]; d.routes = d.routes.filter(r => !r.dhcp); if (P.gw !== undefined && !d.routes.some(r => r.p === 0)) d.routes.push({ n: 0, p: 0, nh: P.gw, dev: i.name, ad: 0, dhcp: true }); d.dns = d.dns.filter(x => !x.dhcp); if (P.dns !== undefined) d.dns.push({ a: P.dns, dhcp: true }); this.net.announce(d, i); this.net.touched(); c.cb?.(true) }
+    else if (m.op === 'ACK' && c.st === 'REQUEST') { this.dh.delete(k); const P = m.pool!; i.ip = [...i.ip.filter(x => !x.dhcp), { a: m.yi, p: P.p, dhcp: true }]; d.routes = d.routes.filter(r => !r.dhcp); const ios = d.kind === 'router' || d.kind === 'switch'; if (P.gw !== undefined && (ios || !d.routes.some(r => r.p === 0))) d.routes.push({ n: 0, p: 0, nh: P.gw, ...(ios ? {} : { dev: i.name }), ad: ios ? 254 : 0, dhcp: true }); d.dns = d.dns.filter(x => !(x.dhcp && typeof x.a === 'number')); if (P.dns !== undefined) d.dns.push({ a: P.dns, dhcp: true }); this.net.announce(d, i); this.net.touched(); c.cb?.(true) }
     else if (m.op === 'NAK') this.start(d, i, c.cb, c.say)
   }
   private excluded(d: Device, a: number) { return d.dhcpd.excl.some(e => a >= e.a && a <= e.b) }
@@ -78,8 +81,15 @@ export class Services {
     d.leases = d.leases.filter(l => this.net.s.t - l.t < LEASE); const old = d.leases.find(l => l.mac === mac && l.pool === P.name); if (old && !this.excluded(d, old.ip) && inNet(old.ip, P.n, P.p)) return old.ip
     const last = (P.n | ~mask(P.p)) >>> 0; for (let a = P.n + 1; a < last; a++) if (!this.excluded(d, a) && !d.leases.some(l => l.ip === a) && !d.ifs.some(i => i.ip.some(x => x.a === a)) && !d.arp.some(e => e.ip === a && e.st === 'ok' && e.mac !== mac)) return a; return null
   }
-  private server(d: Device, i: Iface | undefined, m: DhcpMsg) {
-    if (m.op === 'RELEASE') { d.leases = d.leases.filter(l => l.mac !== m.mac); return } const me = i?.ip[0]; if (!i || !me || d.kind !== 'router') return; const P = d.dhcpd.pools.find(p => p.p > 0 && inNet(me.a, p.n, p.p)); if (!P) return
+  /** Broadcast klienta prepošle ako unicast na adresu z ip helper-address, odpoveď servera vráti do siete klienta. */
+  private relay(d: Device, i: Iface | undefined, m: DhcpMsg): boolean {
+    if (m.gi && /OFFER|ACK|NAK/.test(m.op)) { const o = d.ifs.find(x => x.ip.some(a => a.a === m.gi)); if (o) { const { gi: _, ...x } = m; this.net.at(1, () => this.bc(d, o, m.gi!, 67, 68, x)) } return true }
+    const me = i?.ip[0]; if (!i || !me || m.gi || m.op === 'RELEASE') return false; for (const x of i.cfg) { const to = /^ip helper-address (\S+)/.exec(x)?.[1], a = to && this.net.addrOf(to); if (typeof a === 'number') this.net.at(1, () => this.net.sendTo(d, me.a, a, { udp: { sp: 67, dp: 67, len: 308, dhcp: { ...m, gi: me.a } } }, 308)) } return false
+  }
+  private server(d: Device, i: Iface | undefined, m: DhcpMsg, dst: number) {
+    if (this.relay(d, i, m)) return
+    if (m.gi) { if (d.kind !== 'router' && !isL3(d)) return; const P = d.dhcpd.pools.find(p => p.p > 0 && inNet(m.gi!, p.n, p.p)); if (!P) return; const back = (x: DhcpMsg) => this.net.at(5, () => this.net.sendTo(d, dst, m.gi!, { udp: { sp: 67, dp: 67, len: 308, dhcp: { ...x, gi: m.gi } } }, 308)); if (m.op === 'DISCOVER') { const a = this.pick(d, P, m.mac); if (a !== null) back({ op: 'OFFER', xid: m.xid, mac: m.mac, yi: a, srv: dst, pool: P }) } else if (m.op === 'REQUEST' && this.net.own(d, m.srv)) { if (this.pick(d, P, m.mac) !== m.yi && d.leases.some(l => l.ip === m.yi && l.mac !== m.mac)) { back({ op: 'NAK', xid: m.xid, mac: m.mac, yi: 0, srv: dst }); return } d.leases = [...d.leases.filter(l => l.mac !== m.mac || l.pool !== P.name), { ip: m.yi, mac: m.mac, t: this.net.s.t, pool: P.name }]; back({ op: 'ACK', xid: m.xid, mac: m.mac, yi: m.yi, srv: m.srv, pool: P }) } return }
+    if (m.op === 'RELEASE') { d.leases = d.leases.filter(l => l.mac !== m.mac); return } const me = i?.ip[0]; if (!i || !me || (d.kind !== 'router' && !isL3(d))) return; const P = d.dhcpd.pools.find(p => p.p > 0 && inNet(me.a, p.n, p.p)); if (!P) return
     if (m.op === 'DISCOVER') { const a = this.pick(d, P, m.mac); if (a !== null) this.net.at(5, () => this.bc(d, i, me.a, 67, 68, { op: 'OFFER', xid: m.xid, mac: m.mac, yi: a, srv: me.a, pool: P })) }
     else if (m.op === 'REQUEST' && m.srv === me.a) { if (this.pick(d, P, m.mac) !== m.yi && d.leases.some(l => l.ip === m.yi && l.mac !== m.mac)) { this.bc(d, i, me.a, 67, 68, { op: 'NAK', xid: m.xid, mac: m.mac, yi: 0, srv: me.a }); return } d.leases = [...d.leases.filter(l => l.mac !== m.mac || l.pool !== P.name), { ip: m.yi, mac: m.mac, t: this.net.s.t, pool: P.name }]; this.net.at(5, () => this.bc(d, i, me.a, 67, 68, { op: 'ACK', xid: m.xid, mac: m.mac, yi: m.yi, srv: me.a, pool: P })) }
   }

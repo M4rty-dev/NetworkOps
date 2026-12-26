@@ -58,8 +58,8 @@ class App {
   private drop() { this.inc?.dispose(); this.inc = null; this.cur = 'lab'; this.layout++; this.run() }
   close(c: Closing) { const s = this.inc; if (!s) return; const r = toResult(s.scenario!, s.active(), c, now().toISOString()); this.drop(); this.p = fill({ ...this.p, active: null, history: [...this.p.history, r] }, seed(), now()); this.report = this.p.history.length - 1; this.save(); beep(this.p.settings.sounds, r.solved ? 880 : 330); this.go('report') }
   /** Nový ticket k vybranej téme. Šablóna sa neprezradí, vyberie sa náhodne. */
-  byTopic(skills: string[], ahead: boolean): Ticket | null {
-    const sd = seed(); let id: string, topo; if (skills.length) { const T = TEMPLATES.filter(t => t.needs.some(n => skills.includes(n)) && (ahead || access(this.p, t) !== 'ahead')); if (!T.length) return null; const t = T[sd % T.length]; id = t.id; topo = t.topo[(sd >> 5) % t.topo.length] } else { const x = pick(this.p, sd); id = x.t.id; topo = x.topo }
+  byTopic(skills: string[], ahead: boolean, ids?: string[]): Ticket | null {
+    const sd = seed(); let id: string, topo; if (skills.length || ids) { const T = TEMPLATES.filter(t => (ids ? ids.includes(t.id) : t.needs.some(n => skills.includes(n))) && (ahead || access(this.p, t) !== 'ahead')); if (!T.length) return null; const t = T[sd % T.length]; id = t.id; topo = t.topo[(sd >> 5) % t.topo.length] } else { const x = pick(this.p, sd); id = x.t.id; topo = x.topo }
     const m = makeTicket(this.p, id, topo, sd, now()); this.p = { ...m.p, tickets: [m.ticket, ...m.p.tickets] }; this.save(); this.emit(); return m.ticket
   }
   again(r: Result): Ticket { const T = TEMPLATES.find(t => t.id === r.ticket.template)!, sd = seed(), m = makeTicket(this.p, T.id, T.topo[sd % T.topo.length], sd, now()); this.p = { ...m.p, tickets: [m.ticket, ...m.p.tickets] }; this.save(); this.emit(); return m.ticket }
