@@ -1,9 +1,9 @@
 import { useEffect, useReducer } from 'react'
 import { beat, build, type Scenario } from '../content/incidents'
+import type { Lab } from '../content/labs'
 import type { Ran } from '../engine/cli'
-import { Ios } from '../engine/ios'
-import { Linux } from '../engine/linux'
-import { isIos, Net, shortIf } from '../engine/net'
+import { shellFor } from '../engine/shells'
+import { Net, shortIf } from '../engine/net'
 import type { Captured, Device, NetState } from '../engine/types'
 import type { ActiveIncident, LogItem, PlayMode, Ticket } from '../game/types'
 import { Term } from './term'
@@ -12,12 +12,12 @@ const CAP_MAX = 3000
 /** Živá sieť na obrazovke: beží v skutočnom čase, drží terminály, zachytávanie a záznam postupu. */
 export class Session {
   net: Net; log: LogItem[] = []; hints = 0; elapsed = 0; terms: Term[] = []; caps: Captured[] = []; capOn: { dev: string; ifn: string } | null = null; busy = new Set<string>(); selected: { type: 'dev' | 'cable'; id: string } | null = null
-  lastCmd: Ran | null = null; onRan: (r: Ran) => void = () => {}; onLimit: () => void = () => {}
+  lastCmd: Ran | null = null; lab: Lab | null = null; onRan: (r: Ran) => void = () => {}; onLimit: () => void = () => {}
   private waits: { ok: () => boolean; end: number; go: () => void }[] = []; private timer = 0; private last = 0; private ui = 0; private nextBeat = 2000; private subs = new Set<() => void>(); private cnt = new Map<string, number>(); private n = 0
-  constructor(readonly kind: 'incident' | 'lab' | 'practice', s: NetState, public ticket: Ticket | null = null, public mode: PlayMode | null = null, public scenario: Scenario | null = null, public limitMs: number | null = null) { this.net = new Net(s); this.hook() }
+  constructor(readonly kind: 'incident' | 'lab' | 'practice' | 'task', s: NetState, public ticket: Ticket | null = null, public mode: PlayMode | null = null, public scenario: Scenario | null = null, public limitMs: number | null = null) { this.net = new Net(s); this.hook() }
   static incident(a: ActiveIncident) { const s = new Session('incident', a.net, a.ticket, a.mode, build(a.ticket.template, a.ticket.topo, a.ticket.seed), a.limitMs); s.log = a.log; s.hints = a.hints; s.elapsed = a.elapsedMs; return s }
   /** Stav liniek sa ukazuje iba tam, kde nejde o samostatné riešenie. */
-  get live() { return this.mode !== 'independent' && this.mode !== 'assessment' }
+  get live() { return !this.lab?.exam && this.mode !== 'independent' && this.mode !== 'assessment' }
   private hook() { this.net.onCapture(c => { const o = this.capOn; if (o && (!o.dev || o.dev === c.d) && (!o.ifn || o.ifn === c.i)) { this.caps.push(c); if (this.caps.length > CAP_MAX) this.caps.splice(0, 500) } }); this.net.onLog((d, m) => this.terms.forEach(t => t.syslog(d.id, m))) }
   /** Vymení celú sieť, napríklad pri načítaní topológie do sandboxu. */
   load(s: NetState, sc: Scenario | null = null) { this.terms.forEach(t => t.dispose()); this.terms = []; this.waits = []; this.caps = []; this.capOn = null; this.selected = null; this.log = []; this.net = new Net(s); this.scenario = sc; this.nextBeat = s.t + 2000; this.cnt.clear(); this.hook(); this.emit() }
@@ -43,7 +43,7 @@ export class Session {
   wait(ok: () => boolean, max: number, go: () => void) { const w = { ok, end: this.net.s.t + max, go }; this.waits.push(w); return () => { this.waits = this.waits.filter(x => x !== w) } }
 
   dev(id: string): Device | undefined { return this.net.dev(id) }
-  shell(dev: string) { const f = (r: Ran) => { this.log.push({ at: Math.round(this.elapsed), type: 'command', dev: r.dev, host: r.host, line: r.line, cmd: r.cmd, kind: r.kind, ok: r.ok }); this.lastCmd = r; this.onRan(r); this.emit() }; return isIos(this.net.dev(dev)) ? new Ios(this.net, dev, f) : new Linux(this.net, dev, f) }
+  shell(dev: string) { const f = (r: Ran) => { this.log.push({ at: Math.round(this.elapsed), type: 'command', dev: r.dev, host: r.host, line: r.line, cmd: r.cmd, kind: r.kind, ok: r.ok }); this.lastCmd = r; this.onRan(r); this.emit() }; return shellFor(this.net, dev, f) }
   open(dev: string, id?: string) { const t = new Term(this, dev, id ?? `t${++this.n}-${dev}-${Date.now().toString(36)}`); this.terms.push(t); this.emit(); return t }
   term(id: string, dev: string) { return this.terms.find(t => t.id === id) ?? (this.net.dev(dev) ? this.open(dev, id) : null) }
   close(id: string) { const t = this.terms.find(x => x.id === id); if (t) { t.dispose(); this.terms = this.terms.filter(x => x !== t); this.emit() } }

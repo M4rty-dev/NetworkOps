@@ -1,14 +1,17 @@
 import { cause } from '../content/causes'
 import { cleared, failing, type Scenario } from '../content/incidents'
 import { str } from '../engine/ip'
-import { cfgOf, isIos, Net, sameCfg, shortIf } from '../engine/net'
+import { str6 } from '../engine/ip6'
+import { cfgOf, isIos, Net, sameCfg, shortIf, text } from '../engine/net'
 import type { Device, NetState } from '../engine/types'
 import type { ActiveIncident, Closing, LogItem, Result, ScorePart } from './types'
 
 export interface Diff { dev: string; host: string; what: string }
 const facts = (d: Device): Map<string, string> => {
   const m = new Map<string, string>(), c = cfgOf(d); m.set('hostname', c.host)
-  for (const i of c.ifs) { const n = shortIf(i.name); m.set(`${n} IP`, i.ip.map(x => `${str(x.a)}/${x.p}`).sort().join(', ') || 'žiadna'); m.set(`${n} stav`, i.up ? 'zapnuté' : 'vypnuté'); m.set(`${n} speed`, String(i.speed)); m.set(`${n} duplex`, i.duplex); m.set(`${n} MTU`, String(i.mtu)) }
+  for (const i of c.ifs) { const n = shortIf(i.name); m.set(`${n} IP`, i.ip.map(x => `${str(x.a)}/${x.p}`).sort().join(', ') || 'žiadna'); m.set(`${n} stav`, i.up ? 'zapnuté' : 'vypnuté'); m.set(`${n} speed`, String(i.speed)); m.set(`${n} duplex`, i.duplex); m.set(`${n} MTU`, String(i.mtu)); m.set(`${n} IPv6`, i.ip6.map(x => `${str6(x.a)}/${x.p}`).sort().join(', ') || 'žiadna'); m.set(`${n} DHCP`, i.dhcp ? 'áno' : 'nie') }
+  m.set('IPv6 cesty', c.routes6.map(r => `${str6(r.n)}/${r.p} cez ${r.nh ? str6(r.nh) : r.dev}`).sort().join(', ') || 'žiadne'); m.set('DNS server', c.dns.map(text).join(', ') || 'žiadny'); m.set('smerovanie IPv6', c.misc.includes('ipv6 unicast-routing') ? 'zapnuté' : 'vypnuté'); m.set('správa', c.misc.filter(x => /^(line|username|crypto|ip ssh|enable|ip domain-name)/.test(x)).map(x => x.replace(/(secret 5|password( 7)?) [^|]+/g, '$1 •••')).sort().join('; ') || 'predvolená')
+  m.set('DHCP pooly', c.dhcpd.pools.map(p => `${p.name} ${str(p.n)}/${p.p} gateway ${p.gw !== undefined ? str(p.gw) : 'žiadna'} DNS ${p.dns !== undefined ? str(p.dns) : 'žiadny'}`).join(', ') || 'žiadne'); m.set('DHCP vylúčené', c.dhcpd.excl.map(e => `${str(e.a)} až ${str(e.b)}`).join(', ') || 'žiadne'); m.set('služby', d.svc.map(x => `${x.unit} ${x.on ? 'beží' : 'nebeží'}`).join(', ') || 'žiadne'); m.set('DNS zóna', d.zone.map(r => `${r.name} ${r.type} ${r.value}`).sort().join(', ') || 'žiadna')
   m.set('cesty', c.routes.map(r => `${str(r.n)}/${r.p} cez ${r.nh !== undefined ? str(r.nh) : r.dev}`).sort().join(', ') || 'žiadne'); if (d.kind === 'switch') m.set('default gateway', c.gw === null ? 'žiadna' : str(c.gw)); m.set('statické ARP', c.arpS.map(a => str(a.ip)).sort().join(', ') || 'žiadne'); return m
 }
 /** Rozdiely konfigurácie medzi dvoma stavmi siete */

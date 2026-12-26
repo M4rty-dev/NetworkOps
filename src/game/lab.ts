@@ -2,14 +2,14 @@ import { Builder, isIos, Net } from '../engine/net'
 import type { NetState } from '../engine/types'
 
 /** Úpravy topológie v sandboxe. Pracujú s tým istým stavom, na ktorom beží simulácia. */
-export type AddKind = 'router' | 'switch' | 'linux' | 'server'
+export type AddKind = 'router' | 'switch' | 'linux' | 'win' | 'server'
 export interface Saved { name: string; at: string; net: NetState }
 const free = (net: Net, pre: string, by: 'id' | 'host') => { for (let k = 1; ; k++) if (!net.s.devs.some(d => d[by].toLowerCase() === (pre + k).toLowerCase())) return pre + k }
 
 export const emptyNet = () => new Builder(1).done()
 export const addDevice = (net: Net, kind: AddKind, x: number, y: number) => {
-  const b = new Builder(net.s.devs.length * 97 + 13); b.s = net.s; b.k = 1 + Math.max(0, ...net.s.devs.map(d => +d.id.replace(/\D/g, '') || 0)) * 40 + net.s.devs.length * 40; const id = free(net, 'x', 'id'), o = { x, y, label: { router: 'Router', switch: 'Switch', linux: 'Pracovná stanica', server: 'Server' }[kind], boot: net.s.t }
-  const d = kind === 'router' ? b.router(id, free(net, 'R', 'host'), {}, [], o) : kind === 'switch' ? b.switch(id, free(net, 'SW', 'host'), null, {}, o) : b.host(id, free(net, kind === 'server' ? 'srv' : 'pc', 'host'), '0.0.0.0/0', null, { ...o, ...(kind === 'server' ? { model: 'Server 1U' } : {}) })
+  const b = new Builder(net.s.devs.length * 97 + 13); b.s = net.s; b.k = 1 + Math.max(0, ...net.s.devs.map(d => +d.id.replace(/\D/g, '') || 0)) * 40 + net.s.devs.length * 40; const id = free(net, 'x', 'id'), o = { x, y, label: { router: 'Router', switch: 'Switch', linux: 'Pracovná stanica', win: 'Windows stanica', server: 'Server' }[kind], boot: net.s.t }
+  const d = kind === 'router' ? b.router(id, free(net, 'R', 'host'), {}, [], o) : kind === 'switch' ? b.switch(id, free(net, 'SW', 'host'), null, {}, o) : b.host(id, free(net, kind === 'server' ? 'srv' : 'pc', 'host'), undefined, null, { ...o, ...(kind === 'win' ? { os: 'win' as const, model: 'Workstation Windows' } : {}), ...(kind === 'server' ? { model: 'Server 1U' } : {}) })
   if (d.kind === 'linux') d.ifs[0].ip = []; if (isIos(d)) d.startup = null; net.refresh(); return d
 }
 export const removeDevice = (net: Net, id: string) => { net.s.cables = net.s.cables.filter(c => c.a.d !== id && c.b.d !== id); net.s.devs = net.s.devs.filter(d => d.id !== id); net.refresh() }

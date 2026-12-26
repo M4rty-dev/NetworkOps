@@ -6,6 +6,7 @@ import { access } from '../game/adaptive'
 import { docOf } from '../content/topologies'
 import type { CommandDoc } from '../game/types'
 import { isIos, shortIf } from '../engine/net'
+import type { Device } from '../engine/types'
 import { str } from '../engine/ip'
 import { app, MODE, useApp } from './app'
 import { ledOf, PH, Plate, PW } from './faceplate'
@@ -14,6 +15,7 @@ import type { Term } from './term'
 
 export const TermView = ({ t, focus }: { t: Term; focus?: boolean }) => { const r = useRef<HTMLDivElement>(null); useEffect(() => { const el = r.current!; t.mount(el); const o = new ResizeObserver(() => t.fit()); o.observe(el); if (focus) t.focus(); return () => o.disconnect() }, [t]); return <div className="term-box" ref={r} onMouseDown={() => setTimeout(() => t.focus())} /> }
 
+export const osOf = (d: Device) => isIos(d) ? 'ios' as const : d.os === 'win' ? 'win' as const : 'linux' as const
 const LINK: Record<string, string> = { ok: 'linka funguje', admin: 'port je vypnutý v konfigurácii', nocable: 'bez signálu', peer: 'druhá strana je vypnutá', speed: 'rozdielna rýchlosť', off: 'zariadenie je vypnuté' }
 /** Podrobnosti vybraného zariadenia alebo kábla a fyzické zásahy */
 export function Inspector({ s, open, edit }: { s: Session; open: (dev: string) => void; edit?: { remove: () => void } }) {
@@ -26,7 +28,7 @@ export function Inspector({ s, open, edit }: { s: Session; open: (dev: string) =
   const d = net.dev(sel.id); if (!d) return null; const i = port ? net.ifc(d, port) : null, l = i && net.link(d, i), cab = i && net.cableAt(d, i), doc = s.scenario?.doc ?? null
   return <aside className="insp wide"><header><h3>{d.host}</h3><span>{d.model}</span><button className="x" onClick={shut} aria-label="Zavrieť">×</button></header><svg viewBox={d.kind === 'linux' && !d.model.startsWith('Server') ? `100 -140 240 200` : `-4 -4 ${PW + 8} ${PH + 8}`} className="plate-big"><Plate d={d} net={net} busy={s.busy} port={port} onPort={setPort} /></svg>
     {i && l ? <p><b className="mono">{shortIf(i.name)}</b> {s.live ? LINK[l.why] : l.up ? 'kontrolka svieti' : 'kontrolka nesvieti'}{cab ? `, kábel ${s.cableText(cab.id)}` : ', nič nie je pripojené'}{i.desc ? `, popis „${i.desc}“` : ''}. {cab && <button className="link" onClick={() => { s.selected = { type: 'cable', id: cab.id }; s.emit() }}>Ukázať kábel</button>}</p> : d.ifs.some(x => !x.virt) && d.kind !== 'linux' && <p className="dim">Klikni na port, ukáže sa, kam vedie.</p>}
-    {doc && <p className="dim">Podľa dokumentácie: {doc.devices.filter(x => x.host === d.host).map(x => `${x.ifn} ${x.ip}`).join(', ') || 'bez adresy'}.</p>}
+    {doc && <p className="dim">Podľa dokumentácie: {doc.devices.filter(x => x.host === d.host).map(x => `${x.ifn} ${[x.ip, x.ip6].filter(Boolean).join(', ')}`).join('; ') || 'bez adresy'}.</p>}
     <div className="row">{d.kind !== 'cloud' && <button className="main" onClick={() => open(d.id)}>Otvoriť terminál</button>}{d.kind === 'cloud' && <span className="dim">Zariadenie poskytovateľa, nemáš naň prístup.</span>}{edit && <button className="danger" onClick={edit.remove}>Odstrániť</button>}</div></aside>
 }
 
@@ -36,18 +38,18 @@ export const Ticket = ({ s }: { s: Session }) => { useSession(s); const t = s.ti
 /** Nápovedy po krokoch. Riešenie je až posledné. */
 export function Hints({ s }: { s: Session }) {
   const sc = s.scenario, how = app.p.settings.hints; if (!sc || !s.live || s.kind !== 'incident') return null; if (how === 'none') return <p className="dim">Nápovedy sú v nastaveniach vypnuté.</p>
-  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : `${s.net.dev(f.dev).host}: ${f.lines.join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
+  const all = [...sc.template.hints, ...(how === 'full' ? [sc.faults.map(f => f.detail).join(' ') + ' Oprava: ' + sc.faults.flatMap(f => f.fix).map(f => 'cable' in f ? (f.op === 'plug' ? 'zapojiť kábel ' : 'vymeniť kábel ') + s.cableText(f.cable) : `${s.net.dev(f.dev).host}: ${[...f.lines, ...(f.answers ?? [])].join(' ; ')}`).join('. ')] : [])], n = Math.min(s.hints, all.length)
   return <div className="hints"><h4>Nápoveda</h4>{all.slice(0, n).map((h, k) => <p key={k}>{h}</p>)}{n < all.length && <button onClick={() => s.hint(all[n])}>{n === 0 ? 'Naznačiť oblasť' : n === 1 ? 'Odporučiť príkaz' : 'Ukázať riešenie'}</button>}<p className="dim">Každá nápoveda zníži body za diagnostiku o 3.</p></div>
 }
 
-export function Docs({ s }: { s: Session }) { useSession(s); const d = s.scenario?.doc ?? docOf(s.net); return <div className="scroll pad"><h4>Adresy</h4><table className="tbl"><thead><tr><th>Zariadenie</th><th>Port</th><th>Adresa</th><th>Gateway</th></tr></thead><tbody>{d.devices.map((x, k) => <tr key={k}><td className="mono">{x.host}</td><td className="mono">{x.ifn}</td><td className="mono">{x.ip}</td><td className="mono">{x.gw}</td></tr>)}</tbody></table>
-  <h4>Káble</h4><table className="tbl"><tbody>{d.cables.map((x, k) => <tr key={k}><td className="mono">{x.a}</td><td className="mono">{x.b}</td></tr>)}</tbody></table>{d.routes.length > 0 && <><h4>Statické cesty</h4><table className="tbl"><tbody>{d.routes.map((x, k) => <tr key={k}><td className="mono">{x.host}</td><td className="mono">{x.to}</td><td className="mono">cez {x.via}</td></tr>)}</tbody></table></>}<p className="dim">{s.scenario ? 'Dokumentácia opisuje sieť pred poruchou. Skutočný stav sa od nej môže líšiť.' : 'Vypísané z aktuálnej konfigurácie sandboxu.'}</p></div> }
+export function Docs({ s }: { s: Session }) { useSession(s); const d = s.scenario?.doc ?? docOf(s.net); const T = s.kind === 'task'; return <div className="scroll pad">{!T && <><h4>Adresy</h4><table className="tbl"><tbody>{d.devices.map((x, k) => <tr key={k}><td className="mono">{x.host} {x.ifn}</td><td className="mono">{x.ip}{x.ip6 && <div>{x.ip6}</div>}{x.gw && <div className="dim">gateway {x.gw}</div>}</td></tr>)}</tbody></table>{d.notes?.map(x => <p key={x}>{x}</p>)}</>}
+  <h4>Káble</h4><table className="tbl"><tbody>{d.cables.map((x, k) => <tr key={k}><td className="mono">{x.a}</td><td className="mono">{x.b}</td></tr>)}</tbody></table>{!T && d.routes.length > 0 && <><h4>Statické cesty</h4><table className="tbl"><tbody>{d.routes.map((x, k) => <tr key={k}><td className="mono">{x.host}</td><td className="mono">{x.to}</td><td className="mono">cez {x.via}</td></tr>)}</tbody></table></>}<p className="dim">{s.scenario ? 'Dokumentácia opisuje sieť pred poruchou. Skutočný stav sa od nej môže líšiť.' : T ? 'Požadované adresy sú v zadaní, skutočné zisti na zariadeniach.' : 'Vypísané z aktuálnej konfigurácie sandboxu.'}</p></div> }
 
 export const DocBody = ({ d }: { d: CommandDoc }) => <><p>{d.purpose}</p><p className="dim">Režim: {d.mode}</p>{d.args.length > 0 && <table className="defs"><tbody>{d.args.map(a => <tr key={a.name}><th className="mono">{a.name}</th><td>{a.text}</td></tr>)}</tbody></table>}<h4>Čo čítať vo výstupe</h4><table className="defs"><tbody>{d.output.map(a => <tr key={a.part}><th className="mono">{a.part}</th><td>{a.text}</td></tr>)}</tbody></table><h4>Kedy ho použiť</h4>{d.when.map(w => <p key={w}>{w}</p>)}</>
 
 /** Training Mode: vysvetlí posledný príkaz a odpovie na doplňujúce otázky z vlastnej knižnice. */
 export function Explain({ s }: { s: Session }) {
-  useSession(s); const [q, setQ] = useState(''), [open, setOpen] = useState(''), r = s.lastCmd, d = r && s.net.dev(r.dev) ? docFor(isIos(s.net.dev(r.dev)) ? 'ios' : 'linux', r.cmd) : undefined, find = q.trim().length > 1, rel = d ? TERMS.filter(t => t.skills.some(k => d.skills.includes(k) && !['ios', 'linux'].includes(k))).slice(0, 5) : [], T = find ? TERMS.filter(t => has(t.name + ' ' + t.text, q)).slice(0, 8) : rel, C = find ? COMMANDS.filter(c => has(c.syntax + ' ' + c.purpose, q)).slice(0, 6) : []
+  useSession(s); const [q, setQ] = useState(''), [open, setOpen] = useState(''), r = s.lastCmd, d = r && s.net.dev(r.dev) ? docFor(osOf(s.net.dev(r.dev)), r.cmd, r.line) : undefined, find = q.trim().length > 1, rel = d ? TERMS.filter(t => t.skills.some(k => d.skills.includes(k) && !['ios', 'linux'].includes(k))).slice(0, 5) : [], T = find ? TERMS.filter(t => has(t.name + ' ' + t.text, q)).slice(0, 8) : rel, C = find ? COMMANDS.filter(c => has(c.syntax + ' ' + c.purpose, q)).slice(0, 6) : []
   return <div className="scroll pad explain"><input type="search" placeholder="Spýtaj sa na príkaz alebo pojem, napríklad TTL" value={q} onChange={e => setQ(e.target.value)} aria-label="Hľadať vysvetlenie" />
     {!find && (d ? <><h3 className="mono">{d.syntax}</h3>{!r!.ok && <p className="warn-t">Príkaz neprešiel alebo cieľ neodpovedal. Prečítaj si hlásenie v termináli.</p>}<DocBody d={d} /></> : <p>{r ? `Pre „${r.line}“ nie je vysvetlenie. Skús ho vyhľadať.` : 'Spusti príkaz v termináli. Tu sa ukáže, čo robí a na čo sa vo výstupe pozrieť.'}</p>)}
     {find && C.map(c => <details key={c.id}><summary className="mono">{c.syntax}</summary><DocBody d={c} /></details>)}{T.length > 0 && <><h4>{find ? 'Pojmy' : 'Súvisiace pojmy'}</h4>{T.map(t => <div key={t.id} className="term-def"><b>{t.name}</b><p>{t.text}</p>{t.ask && <><p><i>{t.ask.q}</i></p>{open === t.id ? <p>{t.ask.a}</p> : <button className="link" onClick={() => setOpen(t.id)}>Ukázať odpoveď</button>}</>}</div>)}</>}{find && !T.length && !C.length && <p>Nič sa nenašlo. Skús kratšie slovo.</p>}</div>
