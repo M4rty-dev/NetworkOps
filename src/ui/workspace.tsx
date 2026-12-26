@@ -1,4 +1,4 @@
-import { DockviewDefaultTab, DockviewReact, type IDockviewPanelHeaderProps, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react'
+import { DockviewReact, type IDockviewPanelHeaderProps, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react'
 import { useEffect, useRef, useState } from 'react'
 import { isIos } from '../engine/net'
 import { Analyzer } from './analyzer'
@@ -19,7 +19,7 @@ export const showPanel = (id: string) => { if (!api) return; const p = api.getPa
 
 const P = ({ children }: { children: React.ReactNode }) => <div className="pane">{children}</div>
 /** Zavrieť sa dá iba terminál, pomôcky zostávajú na mieste. */
-const tabs = { fixed: (p: IDockviewPanelHeaderProps) => <DockviewDefaultTab hideClose {...p} /> }
+const tabs = { fixed: (p: IDockviewPanelHeaderProps) => <div className="tab-fixed">{p.api.title}</div> }
 const parts = {
   task: () => <P>{app.s.lab && <TaskPane s={app.s} />}</P>,
   ticket: () => <P>{app.s.ticket && <Ticket s={app.s} />}</P>, docs: () => <P><Docs s={app.s} /></P>, explain: () => <P><Explain s={app.s} /></P>, analyzer: () => <P><Analyzer s={app.s} /></P>, log: () => <P><LogPanel s={app.s} /></P>,
@@ -41,8 +41,8 @@ export function Workspace() {
   useEffect(() => () => { api = null }, [])
   const left = s.limitMs !== null ? s.limitMs - s.elapsed : null, D = s.net.s.devs.filter(d => d.kind !== 'cloud'), act = () => api?.activePanel
   return <div className="work"><div className="bar work-bar"><h1>{s.ticket ? s.scenario!.template.title : s.lab ? s.lab.title : 'Sandbox'}</h1>{s.ticket && <span className="dim">{MODE[s.mode!][0]}</span>}{s.lab && <span className="dim">{s.lab.exam ? 'Praktická skúška' : 'Praktická úloha'}</span>}{left !== null && <span className={'num' + (left < 120_000 ? ' warn-t' : '')}>zostáva {clock(left)}</span>}<span className="grow" />
-      <select aria-label="Otvoriť terminál" value="" onChange={e => e.target.value && openTerm(e.target.value)}><option value="">Otvoriť terminál</option>{D.map(d => <option key={d.id} value={d.id}>{d.host}</option>)}</select><select aria-label="Zobraziť panel" value="" onChange={e => e.target.value && showPanel(e.target.value)}><option value="">Zobraziť panel</option>{Object.entries(NAME).filter(([i]) => (i !== 'ticket' || s.ticket) && (i !== 'task' || s.lab)).map(([i, n]) => <option key={i} value={i}>{n}</option>)}</select><button className="wide-only" onClick={split} title="Aktívny terminál sa presunie vedľa ostatných, druhým stlačením sa spoja">Vedľa seba</button>
-      {!single && <button className="wide-only" onClick={() => { const p = act(); if (p) void api!.addPopoutGroup(p, { popoutUrl: new URL('popout.html', location.href).href }).then(o => { if (!o) app.say('Okno sa nepodarilo otvoriť. Povoľ vyskakovacie okná.') }) }} title="Presunie aktívny panel do samostatného okna, napríklad na druhý monitor">Oddeliť okno</button>}<button onClick={() => setAsk('reset')}>Predvolené rozloženie</button>
+      <select aria-label="Otvoriť terminál" value="" onChange={e => e.target.value && openTerm(e.target.value)}><option value="">Otvoriť terminál</option>{D.map(d => <option key={d.id} value={d.id}>{d.host}</option>)}</select><select aria-label="Zobraziť panel" value="" onChange={e => e.target.value === 'reset' ? setAsk('reset') : e.target.value && showPanel(e.target.value)}><option value="">Zobraziť panel</option>{Object.entries(NAME).filter(([i]) => (i !== 'ticket' || s.ticket) && (i !== 'task' || s.lab)).map(([i, n]) => <option key={i} value={i}>{n}</option>)}<option value="reset">Predvolené rozloženie</option></select><button className="wide-only" onClick={split} title="Aktívny terminál sa presunie vedľa ostatných, druhým stlačením sa spoja">Vedľa seba</button>
+      {!single && <button className="wide-only" onClick={() => { const p = act(); if (p) void api!.addPopoutGroup(p, { popoutUrl: new URL('popout.html', location.href).href }).then(o => { if (!o) app.say('Okno sa nepodarilo otvoriť. Povoľ vyskakovacie okná.') }) }} title="Presunie aktívny panel do samostatného okna, napríklad na druhý monitor">Oddeliť okno</button>}
       {s.ticket && <><button onClick={() => setAsk('release')}>Vrátiť do frontu</button><button className="main" onClick={() => setAsk('close')}>Uzavrieť incident</button></>}{s.lab && <button onClick={() => setAsk('leave')}>Ukončiť úlohu</button>}</div>
     <DockviewReact key={k} className="dock dockview-theme-abyss" components={parts} tabComponents={tabs} onReady={ready} />
     {ask === 'close' && s.ticket && <CloseForm s={s} back={() => setAsk('')} />}{ask === 'release' && <Confirm title="Vrátiť incident do frontu?" text="Zmeny v sieti a záznam postupu sa zahodia. Ticket zostane otvorený od začiatku." yes="Vrátiť do frontu" danger onNo={() => setAsk('')} onYes={() => a.release()} />}

@@ -24,16 +24,19 @@ Engine môže naraz meniť iba jeden agent, preto idú úlohy okolo `src/engine/
 
 | Id | Úloha | Závisí od | Stav |
 |---|---|---|---|
-| E01 | TCP a porty: handshake, sockety, `ss` | C01 | voľná |
-| E02 | DHCP a DNS, `dig`, `nslookup` | E01 | čaká |
-| E03 | IPv6 a NDP, SLAAC | C01 | čaká na E01 |
-| E04 | Windows stanica a jej terminál | E02 | čaká |
-| E05 | Subnetting a číselné sústavy: úlohy s výpočtom | | voľná |
-| E06 | Výklad a záverečný test k modulom CCNA 1 | | voľná |
+| E01 | TCP a porty: handshake, sockety, `ss` | C01 | PR |
+| E02 | DHCP a DNS, `dig`, `nslookup` | E01 | PR |
+| E03 | IPv6 a NDP, SLAAC | C01 | PR |
+| E04 | Windows stanica a jej terminál | E02 | PR |
+| E05 | Subnetting a číselné sústavy: úlohy s výpočtom | | PR |
+| E06 | Moduly 9 až 17: výklad, úlohy, incidenty, záverečný test | E01 až E05 | PR |
+| E08 | SSH, Telnet, heslá a používatelia | E01 | PR |
+| E09 | Firemný vzhľad a jednoduchšie rozloženie | | PR |
+| E10 | Moduly 1 až 8: výklad, úlohy a záverečný test | | voľná |
 | E07 | Osnova NetAcad v8 a podrobné pokrytie cieľov | | voľná |
 
 ## Nálezy
 
 | Dátum | Kto | Súbor | Čo sa deje a ako to zopakovať | Stav |
 |---|---|---|---|---|
-| 2026-12-26 | Claude | `src/engine/net.ts` | `flow` počíta iba dátové pakety, potvrdenia TCP sa v počítadlách opačného smeru neobjavia | vyrieši E01 |
+| 2026-12-26 | Claude | `src/engine/net.ts` | `flow` počíta iba dátové pakety, potvrdenia TCP sa v počítadlách opačného smeru neobjavia | otvorené, týka sa iba `iperf3` |

@@ -26,6 +26,16 @@ export const TERMS: Term[] = [
   t('administratively down', 'Rozhranie niekto vypol príkazom shutdown. Pri odpojenom kábli je stav down/down.', 'physical ios'),
   t('running-config a startup-config', 'Running-config platí teraz a je v RAM. Startup-config je v NVRAM a načíta sa po štarte. Bez uloženia zmeny po reštarte zmiznú.', 'ios'),
   t('Gratuitous ARP', 'Zariadenie sa pýta na vlastnú adresu. Oznámi tak svoju MAC ostatným a zistí, či adresu nepoužíva niekto iný.', 'arp'),
+  t('Neighbor Discovery', 'Protokol v ICMPv6, ktorý v IPv6 nahrádza ARP. Neighbor Solicitation sa pýta na MAC adresu, Neighbor Advertisement odpovedá.', 'ndp ipv6', 'Prečo IPv6 nepotrebuje broadcast?', 'Otázka ide na solicited-node multicast adresu. Spracuje ju iba zariadenie, ktorému sedí posledných 24 bitov adresy.'),
+  t('Link-local address', 'IPv6 adresa z fe80::/10. Má ju každé rozhranie s IPv6 a platí iba na jednej linke. Router ju používa ako next hop a gateway.', 'ipv6 ndp', 'Prečo treba pri pingu na fe80::1 uviesť rozhranie?', 'Tá istá link-local adresa môže byť na každej linke, preto systém bez rozhrania nevie, kam paket poslať.'),
+  t('SLAAC', 'Stanica si IPv6 adresu vytvorí sama. Prefix a gateway zistí z Router Advertisement, zvyšných 64 bitov doplní.', 'ipv6', 'Čo musí byť na Cisco routeri zapnuté, aby posielal Router Advertisement?', 'Príkaz ipv6 unicast-routing v Global Configuration a IPv6 adresa na rozhraní, ktoré beží.'),
+  t('Duplicate Address Detection', 'Pred použitím IPv6 adresy sa zariadenie spýta, či ju už niekto nemá. Ak príde odpoveď, adresu nepoužije.', 'ndp ipv6'),
+  t('Three-way handshake', 'Otvorenie TCP spojenia: SYN, SYN-ACK a ACK. Až potom sa posielajú dáta.', 'tcp', 'Čo znamená, keď na SYN príde RST?', 'Server je dostupný, ale na porte nič nepočúva. Porucha je v službe, nie v sieti.'),
+  t('Port', 'Číslo, ktoré určí službu na zariadení. SSH má TCP 22, Telnet TCP 23, DNS UDP 53, HTTP TCP 80, HTTPS TCP 443.', 'tcp', 'Ako rozlíšiš connection refused a timeout?', 'Pri refused prišla odpoveď RST, teda služba nebeží. Pri timeout neprišlo nič, preto hľadaj poruchu v ceste alebo filter.'),
+  t('DHCP DORA', 'Discover, Offer, Request a Acknowledge. Štyri správy, ktorými stanica získa adresu, masku, gateway a DNS server.', 'dhcp', 'Čo znamená adresa z 169.254.0.0/16 na Windows stanici?', 'DHCP server neodpovedal a stanica si pridelila adresu sama. Do inej siete sa s ňou nedostane.'),
+  t('DNS record', 'Záznam v zóne. A vedie na IPv4 adresu, AAAA na IPv6 adresu, CNAME na iné meno.', 'dns', 'Ping na IP adresu ide, na meno nie. Čo skontroluješ?', 'Ktorý DNS server má stanica nastavený, či odpovedá, a či v zóne záznam existuje.'),
+  t('SSH', 'Šifrovaná vzdialená správa na TCP porte 22. Na Cisco zariadení treba hostname, doménu, RSA kľúč, používateľa a na VTY login local a transport input ssh.', 'ssh security', 'Prečo sa nepoužíva Telnet?', 'Posiela všetko vrátane hesla ako čitateľný text, takže sa dá odchytiť.'),
+  t('Baseline', 'Záznam o tom, ako sieť vyzerá a aké má hodnoty, keď funguje. Pri poruche sa s ním porovnáva.', 'smallnet'),
 ]
 /** Hľadanie bez diakritiky a veľkosti písmen */
 export const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')

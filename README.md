@@ -2,12 +2,15 @@
 
 Simulátor na precvičovanie sieťových porúch k CCNA. Sieť sa počíta v prehliadači: každý výstup príkazu vychádza zo skutočného stavu simulovaných zariadení, nie z pripravených textov.
 
-Hotová je etapa 1: vrstvy 1 až 3 bez VLAN a IPv6. Čo presne je a čo nie je hotové, je v [docs/COVERAGE.md](docs/COVERAGE.md).
+Hotová je etapa 1 a moduly 9 až 17 z CCNA 1. VLAN a pokročilé technológie ešte nie sú. Čo presne je a čo nie je hotové, je v [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ## Čo funguje
 
-- 29 druhov incidentov s náhodnými adresami, názvami, portmi a topológiou
-- Cisco IOS a Linux terminály, viac naraz, v paneloch alebo samostatných oknách
+- 56 druhov incidentov s náhodnými adresami, názvami, portmi a topológiou
+- moduly 9 až 17 z CCNA 1: výklad, 18 praktických úloh, 9 praktických skúšok, 110 otázok a prehľad vedomostí
+- IPv4 aj IPv6, ARP a Neighbor Discovery, TCP, DHCP, DNS, SSH a Telnet
+- výpočty: podsiete, masky, IPv6 zápis, číselné sústavy
+- Cisco IOS, Linux a Windows terminály, viac naraz, v paneloch alebo samostatných oknách
 - topológia, čelné panely zariadení, výmena a prepájanie káblov
 - Packet Analyzer nad skutočnými rámcami simulácie
 - hodnotenie postupu, správa po vyriešení, štatistiky a kariéra
@@ -17,7 +20,7 @@ Hotová je etapa 1: vrstvy 1 až 3 bez VLAN a IPv6. Čo presne je a čo nie je h
 
 ## Čo ešte nie je
 
-IPv6, TCP, DHCP, DNS, VLAN, STP, EtherChannel, WLAN, ACL, NAT, OSPF a Windows terminál. Plán je v [docs/ROADMAP.md](docs/ROADMAP.md).
+Výklad a testy k modulom 1 až 8 a k CCNA 2 a 3, VLAN, STP, EtherChannel, WLAN, ACL, NAT, OSPF, DHCPv6 a DHCP relay. Plán je v [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Spustenie
 
