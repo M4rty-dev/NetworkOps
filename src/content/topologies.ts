@@ -5,8 +5,9 @@ import { Rng } from '../engine/rng'
 import type { Device, Iface } from '../engine/types'
 
 import { campusTopo, staticTopo, vlanTopo, wlanTopo } from './topologies2'
+import { bankTopo, bbrTopo, cloudTopo, dcTopo, ecampusTopo, ospfTopo, schoolTopo, vpnTopo } from './topologies3'
 
-export type TopoId = 'office' | 'two' | 'branch' | 'home' | 'vlan' | 'campus' | 'static' | 'wlan'
+export type TopoId = 'office' | 'two' | 'branch' | 'home' | 'vlan' | 'campus' | 'static' | 'wlan' | 'ospf' | 'vpn' | 'bbranch' | 'bank' | 'dc' | 'school' | 'ecampus' | 'cloud'
 /** Zdravá sieť a úlohy zariadení v nej. Poruchy pracujú s úlohami, nie s konkrétnymi názvami. */
 export interface Topo {
   id: TopoId; name: string; net: Net
@@ -63,8 +64,8 @@ const home = (seed: number): Topo => {
   b.cable('u0:eth0', 'sw1:Fa0/1'); b.cable('srv:eth0', 'sw2:Fa0/1'); b.cable('r1:Gi0/0/0', 'sw1:Gi0/1'); b.cable('r1:Gi0/0/1', 'sw2:Gi0/1'); b.cable('r1:Gi0/1/0', 'isp:wan0')
   return { id: 'home', name: 'Homelab', net: b.done(), users: ['u0'], server: 'srv', r: 'r1', sw: 'sw1', sw2: 'sw2', dept: 'Homelab', site: 'Doma', internet: PUB, wan: 'Gi0/1/0' }
 }
-export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home, vlan: vlanTopo, campus: campusTopo, static: staticTopo, wlan: wlanTopo }
-export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab', vlan: 'VLAN a Router-on-a-Stick', campus: 'Budova s L3 switchmi', static: 'Tri routery', wlan: 'Wi-Fi s WLC' }
+export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home, vlan: vlanTopo, campus: campusTopo, static: staticTopo, wlan: wlanTopo, ospf: ospfTopo, vpn: vpnTopo, bbranch: bbrTopo, bank: bankTopo, dc: dcTopo, school: schoolTopo, ecampus: ecampusTopo, cloud: cloudTopo }
+export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab', vlan: 'VLAN a Router-on-a-Stick', campus: 'Budova s L3 switchmi', static: 'Tri routery', wlan: 'Wi-Fi s WLC', ospf: 'Tri mestá s OSPF', vpn: 'Dve lokality cez internet', bbranch: 'Banková pobočka', bank: 'Centrála banky', dc: 'Dátové centrum', school: 'Školská sieť', ecampus: 'Podnikový areál', cloud: 'Hybridný cloud' }
 export const addrOf = (net: Net, id: string) => net.dev(id).ifs.find(i => i.ip[0])!.ip[0].a
 export const S = (net: Net, id: string) => str(addrOf(net, id))
 /** Prevádzka pred incidentom: naplní ARP a MAC tabuľky aj počítadlá skutočnými paketmi. */
