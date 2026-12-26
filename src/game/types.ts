@@ -4,10 +4,7 @@ import type { TopoId } from '../content/topologies'
 import type { CmdKind } from '../engine/cli'
 import type { NetState } from '../engine/types'
 
-/**
- * Spoločné typy medzi úlohami. Menia sa iba samostatným PR, lebo na nich stoja vetvy oboch agentov.
- * Všetko, čo sa ukladá, musí byť čistý JSON: žiadne triedy, Map, Set ani Date.
- */
+/** Typy hry. Všetko, čo sa ukladá, musí byť čistý JSON: žiadne triedy, Map, Set ani Date. */
 export type PlayMode = 'training' | 'guided' | 'independent' | 'assessment'
 export type Priority = 'P1' | 'P2' | 'P3' | 'P4'
 
@@ -23,10 +20,10 @@ export interface ActiveIncident { ticket: Ticket; mode: PlayMode; startedAt: str
 /** Uzatvárací formulár, ktorý vyplní hráč */
 export interface Closing { cause: CauseId; device: string; summary: string; change: string; verification: string }
 export interface ScorePart { id: 'cause' | 'fixed' | 'diagnostics' | 'verification' | 'safety' | 'documentation'; got: number; max: number; notes: string[] }
-export interface Result { ticket: Ticket; mode: PlayMode; finishedAt: string; elapsedMs: number; closing: Closing; actual: { cause: CauseId; device: string }; parts: ScorePart[]; score: number; solved: boolean; hints: number; commands: string[]; skills: string[] }
+export interface Result { ticket: Ticket; mode: PlayMode; finishedAt: string; elapsedMs: number; closing: Closing; actual: { cause: CauseId; device: string }; parts: ScorePart[]; score: number; solved: boolean; hints: number; commands: string[]; skills: string[]; /** podrobnosti pre správu, pri starších výsledkoch sa kvôli miestu mažú */ log?: LogItem[]; changes?: { host: string; what: string }[]; left?: string[] }
 
 export interface Settings { language: 'sk'; theme: 'dark' | 'light'; terminalFont: number; hints: 'full' | 'brief' | 'none'; timeLimitMin: number | null; difficulty: 1 | 2 | 3; repeatWeak: boolean; sounds: boolean }
-export interface Profile { version: 1; modules: Record<string, State>; skills: Record<string, State>; customModules: { id: string; course: string; n: number; title: string }[]; settings: Settings; tickets: Ticket[]; active: ActiveIncident | null; history: Result[]; nextTicket: number }
+export interface Profile { version: 1; modules: Record<string, State>; skills: Record<string, State>; customModules: { id: string; course: string; n: number; title: string }[]; settings: Settings; tickets: Ticket[]; active: ActiveIncident | null; history: Result[]; nextTicket: number; /** položky Command Academy, ktoré si hráč vyskúšal */ practiced: string[] }
 
 /** Položka knižnice príkazov. `example` musí v simulátore naozaj bežať, kontroluje to test. */
 export interface CommandDoc { id: string; os: 'ios' | 'linux'; syntax: string; mode: string; purpose: string; args: { name: string; text: string }[]; example: { dev: 'r1' | 'sw1' | 'u0' | 'srv'; lines: string[] }; output: { part: string; text: string }[]; when: string[]; skills: string[] }

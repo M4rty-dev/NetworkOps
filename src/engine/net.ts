@@ -191,7 +191,7 @@ const OUI: Record<Kind, string> = { router: '70db98', switch: '0cd996', linux: '
 export interface IfSpec { ip?: string; speed?: Iface['speed']; duplex?: Iface['duplex']; mtu?: number; desc?: string; up?: boolean }
 /** Deterministický staviteľ: rovnaké volania dajú rovnaké MAC adresy. */
 export class Builder {
-  s: NetState; private k = 0
+  s: NetState; k = 0
   constructor(seed: number, epoch = Date.UTC(2026, 11, 26, 7, 30)) { this.s = { devs: [], cables: [], t: 0, epoch, rng: (seed ^ 0x9e3779b9) >>> 0, seq: seed & 0xff } }
   private mac(k: Kind) { this.k++; return OUI[k] + ((this.s.rng + this.k * 0x1f35) & 0xffffff).toString(16).padStart(6, '0') }
   private iface(k: Kind, name: string, max: Iface['max'], o: IfSpec = {}, x: Partial<Iface> = {}): Iface { const c = o.ip?.split('/'); return { name, mac: this.mac(k), up: o.up ?? true, l3: k !== 'switch', ip: c ? [{ a: IP(c[0]), p: +c[1] }] : [], speed: o.speed ?? 'auto', duplex: o.duplex ?? 'auto', max, mtu: o.mtu ?? 1500, desc: o.desc ?? '', proxyArp: false, c: zero(), ...x } }
