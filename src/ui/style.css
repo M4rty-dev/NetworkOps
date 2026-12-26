@@ -215,8 +215,8 @@ nav.low button[aria-current]{color:var(--act);font-weight:500;box-shadow:inset 0
 .toast{bottom:calc(70px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100% - 24px)}
 .web form.grid{grid-template-columns:minmax(0,1fr)!important}
 }
-.narrow.kb{.app{grid-template-rows:0 minmax(0,1fr) 0}.head,nav.low,.work-bar,.phone-tabs{display:none}}
-@media(max-height:500px){.narrow{.app{grid-template-rows:38px minmax(0,1fr) auto}nav.low button{height:38px;grid-auto-flow:column;gap:7px}.work-bar{display:none}.phone-tabs button{height:34px}}}
+.narrow.kb{.app{grid-template-rows:minmax(0,1fr)}.head,nav.low,.work-bar,.phone-tabs{display:none}}
+@media(max-height:500px){.narrow:not(.kb){.app{grid-template-rows:38px minmax(0,1fr) auto}nav.low button{height:38px;grid-auto-flow:column;gap:7px}.work-bar{display:none}.phone-tabs button{height:34px}}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 /* webová správa AP a WLC */
