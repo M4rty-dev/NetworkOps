@@ -2,9 +2,10 @@
 import { code, quiz, s, tab, type Lesson } from './lessonkit'
 import { LESSONS1 } from './lessons1'
 import { LESSONS2 } from './lessons2'
+import { LESSONS3 } from './lessons3'
 export type { Lesson, Question, Section } from './lessonkit'
 
-export const LESSONS: Lesson[] = [...LESSONS1, ...LESSONS2,
+export const LESSONS: Lesson[] = [...LESSONS1, ...LESSONS2, ...LESSONS3,
   { module: 'c1.9', goal: 'Vieš, ako zariadenie zistí MAC adresu k IPv4 aj IPv6 adrese, a nájdeš poruchu v ARP alebo Neighbor Discovery.', sections: [
     s('Dve adresy v jednom rámci', 'IP adresa určuje konečný cieľ a cestou sa nemení. MAC adresa určuje iba ďalšie zariadenie v tej istej LAN a každý router ju prepíše.', 'Ak je cieľ v tvojej sieti, rámec má MAC adresu cieľa. Ak je v inej sieti, rámec má MAC adresu default gateway, ale IP adresa cieľa zostáva.'),
     s('ARP pre IPv4', 'Zariadenie najprv pozrie ARP cache. Keď tam záznam nie je, pošle ARP Request ako broadcast na ff:ff:ff:ff:ff:ff s otázkou, kto má danú IPv4 adresu. Odpovie iba jej majiteľ, ARP Reply ide ako unicast.', 'Router broadcast ďalej nepustí. Preto sa ARP nikdy nepýta na adresu v inej sieti, pýta sa na gateway.'),

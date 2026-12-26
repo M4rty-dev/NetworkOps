@@ -4,6 +4,7 @@ import { str6 } from '../engine/ip6'
 import { Rng } from '../engine/rng'
 import type { Device, Iface } from '../engine/types'
 
+import { camp, macNet, managed, virt } from './labnets'
 import { campusTopo, staticTopo, vlanTopo, wlanTopo } from './topologies2'
 import { bankTopo, bbrTopo, cloudTopo, dcTopo, ecampusTopo, ospfTopo, schoolTopo, vpnTopo } from './topologies3'
 
@@ -81,5 +82,7 @@ export const docOf = (net: Net): Doc => ({
 })
 /** Homelab na cvičenie príkazov, navyše s Windows stanicou v LAN1 */
 export const practiceNet = (seed: number): Topo => { const t = home(seed), b = new Builder(seed); b.s = t.net.s; b.k = 500; b.host('w0', 'pc-win', '10.10.10.51/24', '10.10.10.1', { x: 520, y: 430, label: 'Windows', model: 'Workstation Windows', os: 'win' }); b.cable('w0:eth0', 'sw1:Fa0/2'); const s = b.s.devs.find(d => d.id === 'srv')!; s.zone = [{ name: 'firma.example', type: 'NS', value: 'srv-infra-01.firma.example' }, { name: 'srv-infra-01.firma.example', type: 'A', value: '10.10.20.50' }, { name: 'intranet.firma.example', type: 'CNAME', value: 'srv-infra-01.firma.example' }]; return { ...t, net: b.done() } }
+/** Ukážky, ktoré potrebujú server správy, hypervízor, kontajnery alebo L3 switch */
+const EXTRA: Record<string, [(seed: number) => Net, string, string]> = { m0: [managed, 'mon', 'mon'], d0: [virt, 'dck', 'kvm'], k0: [virt, 'kvm', 'dck'], d1: [camp, 'd1', 'pc1'], a0: [macNet, 'mac', 'srv'] }
 /** Sieť pre krátku úlohu ku príkazu. Bezdrôtové príkazy majú vlastnú, s AP a WLC. */
-export const exampleNet = (dev: string, seed: number): { t: Topo; dev: string } => dev === 'n0' || dev === 'n1' ? { t: TOPO.wlan(seed), dev: dev === 'n0' ? 'u0' : 'u1' } : { t: practiceNet(seed), dev }
+export const exampleNet = (dev: string, seed: number): { t: Topo; dev: string } => EXTRA[dev] ? { t: { ...home(seed), net: EXTRA[dev][0](seed), users: [EXTRA[dev][1]], server: EXTRA[dev][2] }, dev: EXTRA[dev][1] } : dev === 'n0' || dev === 'n1' ? { t: TOPO.wlan(seed), dev: dev === 'n0' ? 'u0' : 'u1' } : { t: practiceNet(seed), dev }

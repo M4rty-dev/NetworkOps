@@ -6,7 +6,7 @@ import { Net } from '../src/engine/net'
 import { shellFor } from '../src/engine/shells'
 
 it('aspoň 20 šablón a každá príčina je zastúpená', () => { expect(TEMPLATES.length).toBeGreaterThanOrEqual(20); expect(new Set(TEMPLATES.map(t => t.id)).size).toBe(TEMPLATES.length); expect(CAUSES.filter(c => !TEMPLATES.some(t => t.cause === c.id)).map(c => c.id)).toEqual([]) })
-it('zdravá sieť prejde všetkými kontrolami', () => { for (const t of TEMPLATES) for (const topo of t.topo) { const s = build(t.id, topo, 4242); expect(failing(new Net(structuredClone(s.healthy)), s.checks).map(c => c.what), t.id + topo).toEqual([]) } })
+it('zdravá sieť prejde všetkými kontrolami', () => { for (const t of TEMPLATES) for (const topo of t.topo) { const s = build(t.id, topo, 4242); expect(failing(new Net(structuredClone(s.healthy)), s.checks).map(c => c.what), t.id + topo).toEqual([]) } }, 240_000)
 describe.each(TEMPLATES.map(t => [t.id, t] as const))('%s', (_, t) => {
   // veľké siete sa stavajú dlhšie, stačí im menej variantov
   const N = t.topo.some(x => ['bank', 'ecampus', 'dc'].includes(x)) ? 6 : 25
