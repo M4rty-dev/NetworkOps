@@ -1,5 +1,6 @@
 import type { CommandDoc } from '../game/types'
 import { COMMANDS2 } from './commands2'
+import { COMMANDS3 } from './commands3'
 
 type Dev = CommandDoc['example']['dev']
 const EN = ['enable'], CF = [...EN, 'configure terminal']
@@ -114,7 +115,7 @@ export const COMMANDS: CommandDoc[] = [
   d('win', 'Command Prompt', 'netsh interface ipv4 set address', 'Nastaví adresu adaptéra.', ['name="Ethernet" static IP maska gateway = pevná adresa', 'name="Ethernet" dhcp = automaticky z DHCP'], ['w0', ['netsh interface ipv4 set address name="Ethernet" static 10.10.10.60 255.255.255.0 10.10.10.1']], ['bez výpisu = pri úspechu nič nevypíše'], ['Zmena adresy z príkazového riadka.'], 'ipv4'),
 ]
 /** Doplní príkazy k CCNA 2. Volá sa hneď po načítaní oboch súborov. */
-COMMANDS.push(...COMMANDS2())
+COMMANDS.push(...COMMANDS2(), ...COMMANDS3())
 const norm = (s: string) => s.replace(/\s*[[<].*$/, '').trim()
 /** Nájde položku knižnice pre spustený príkaz, vyhráva najdlhšia zhoda. */
-export const docFor = (os: CommandDoc['os'], cmd: string, line = cmd): CommandDoc | undefined => (os === 'linux' && /\s-6(\s|$)/.test(line) && COMMANDS.find(c => c.id === cmd.replace(/^ip (addr|route|neigh).*/, 'linux:ip -6 $1'))) || (COMMANDS.filter(c => c.os === os && (cmd + ' ').startsWith(norm(c.syntax) + ' ')).sort((a, b) => norm(b.syntax).length - norm(a.syntax).length)[0] ?? (os === 'linux' && /^nsupdate/.test(cmd) ? COMMANDS.find(c => c.id === 'linux:nsupdate -l') : undefined) ?? (os === 'ios' && /^ping ipv6|^traceroute/.test(cmd) ? COMMANDS.find(c => c.id === (/^ping/.test(cmd) ? 'ios:ping' : 'ios:traceroute')) : undefined) ?? (os === 'ios' && /^write/.test(cmd) ? COMMANDS.find(c => c.id.includes('copy running')) : os === 'ios' && /^show arp/.test(cmd) ? COMMANDS.find(c => c.id.includes('show ip arp')) : undefined))
+export const docFor = (os: CommandDoc['os'], cmd: string, line = cmd): CommandDoc | undefined => (os === 'ios' && cmd === 'show flash:' && COMMANDS.find(c => c.id === 'ios:show flash')) || (os === 'linux' && /\s-6(\s|$)/.test(line) && COMMANDS.find(c => c.id === cmd.replace(/^ip (addr|route|neigh).*/, 'linux:ip -6 $1'))) || (COMMANDS.filter(c => c.os === os && (cmd + ' ').startsWith(norm(c.syntax) + ' ')).sort((a, b) => norm(b.syntax).length - norm(a.syntax).length)[0] ?? (os === 'linux' && /^nsupdate/.test(cmd) ? COMMANDS.find(c => c.id === 'linux:nsupdate -l') : undefined) ?? (os === 'ios' && /^ping ipv6|^traceroute/.test(cmd) ? COMMANDS.find(c => c.id === (/^ping/.test(cmd) ? 'ios:ping' : 'ios:traceroute')) : undefined) ?? (os === 'ios' && /^write/.test(cmd) ? COMMANDS.find(c => c.id.includes('copy running')) : os === 'ios' && /^show arp/.test(cmd) ? COMMANDS.find(c => c.id.includes('show ip arp')) : undefined))

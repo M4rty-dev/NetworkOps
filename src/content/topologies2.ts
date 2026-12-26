@@ -8,10 +8,10 @@ import type { Wlan } from '../engine/types'
 import { DEPT, PUB, SITE, SRV, type Topo } from './topologies'
 
 /** Nastaví zariadenie rovnakými príkazmi, aké by zadal správca. */
-export const conf = (n: Net, id: string, ...l: string[]) => { const x = shellFor(n, id); for (const y of ['enable', 'configure terminal', ...l, 'end']) { const o = exec(n, x, y); if (/^% (?!Access VLAN|Voice VLAN|Warning)|Invalid input|rejected/m.test(o)) throw new Error(`${id}: ${y}: ${o}`) } }
+export const conf = (n: Net, id: string, ...l: string[]) => { const x = shellFor(n, id); for (const y of ['enable', 'configure terminal', ...l, 'end']) { const o = exec(n, x, y); if (/^% (?!Access VLAN|Voice VLAN|Warning|OSPF: Ref|NOTE|OSPF: Rel|Generating|Interface|Simul)|Invalid input|rejected/m.test(o)) throw new Error(`${id}: ${y}: ${o}`) } }
 /** Uloží konfiguráciu a nechá sieť ustáliť. */
-const settle = (n: Net, ms: number) => { n.advance(ms); for (const d of n.s.devs) { d.startup = cfgOf(d); d.log = [] } }
-const acc = (v: number) => ['switchport mode access', `switchport access vlan ${v}`], M = '255.255.255.0'
+export const settle = (n: Net, ms: number) => { n.advance(ms); for (const d of n.s.devs) { d.startup = cfgOf(d); d.log = [] } }
+export const acc = (v: number) => ['switchport mode access', `switchport access vlan ${v}`], M = '255.255.255.0'
 
 /** Router-on-a-Stick: dva switche, VLAN pre používateľov, servery a správu */
 export const vlanTopo = (seed: number): Topo => {

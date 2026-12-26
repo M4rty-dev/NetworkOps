@@ -1,12 +1,14 @@
+import { acl, permits } from './acl'
 import { inNet, mask, netOf, str } from './ip'
 import { isL3 } from './l2'
 import type { Net } from './net'
+import { rest } from './rest'
 import type { Handler } from './tcp'
-import type { Addr, Device, DhcpMsg, Iface, Pool, Rec, RecType, Service, Udp } from './types'
+import type { Addr, Device, DhcpMsg, Iface, Ip, Pool, Rec, RecType, Service, Udp } from './types'
 
 const svc = (name: string, unit: string, port: number, on = true, proto: 'tcp' | 'udp' = 'tcp'): Service => ({ name, unit, port, proto, on, boot: on })
 /** Čo beží na čerstvom Linuxe. Server má navyše web, ostatné služby sa dajú zapnúť. */
-export const defaultServices = (d: Pick<Device, 'kind' | 'model' | 'os'>): Service[] => d.kind === 'cloud' ? [svc('http', 'nginx', 80), svc('dns', 'named', 53, true, 'udp')] : d.kind !== 'linux' || d.os === 'win' ? [] : [svc('ssh', 'ssh', 22), svc('iperf3', 'iperf3', 5201), ...(d.model.startsWith('Server') ? [svc('http', 'nginx', 80), svc('dns', 'named', 53, false, 'udp')] : [])]
+export const defaultServices = (d: Pick<Device, 'kind' | 'model' | 'os'>): Service[] => d.kind === 'cloud' ? [svc('http', 'nginx', 80), svc('dns', 'named', 53, true, 'udp')] : d.kind !== 'linux' || d.os === 'win' ? [] : [svc('ssh', 'ssh', 22), svc('iperf3', 'iperf3', 5201), ...(d.model.startsWith('Server') ? [svc('http', 'nginx', 80), svc('dns', 'named', 53, false, 'udp'), svc('syslog', 'rsyslog', 514, false, 'udp'), svc('snmptrap', 'snmptrapd', 162, false, 'udp'), svc('tftp', 'tftpd-hpa', 69, false, 'udp'), svc('ntp', 'chrony', 123, false, 'udp'), svc('tacacs', 'tac_plus', 49, false), svc('docker', 'docker', 0, false)] : [])]
 /** Riadok VTY: heslo, overenie a povolené protokoly */
 export const vty = (d: Device) => (d.misc.find(x => x.startsWith('line vty')) ?? 'line vty 0 4|login').split('|').slice(1)
 export const vtyOpen = (d: Device, how: 'ssh' | 'telnet') => { const v = vty(d), t = v.find(x => x.startsWith('transport input')); return !t || t === 'transport input all' || t.split(' ').slice(2).includes(how) }
@@ -23,17 +25,20 @@ export class Services {
   private dh = new Map<string, Client>(); private ask = new Map<number, (r: Udp['dns']) => void>()
   constructor(private net: Net) {}
   /** Otvorené porty zariadenia vrátane správy cez VTY na zariadeniach Cisco */
-  ports(d: Device): Service[] { if (d.kind === 'router' || d.kind === 'switch') return [...(hasKey(d) && vtyOpen(d, 'ssh') ? [svc('ssh', 'ssh', 22)] : []), ...(vtyOpen(d, 'telnet') ? [svc('telnet', 'telnet', 23)] : [])]; return d.svc.filter(s => s.on) }
-  accept(d: Device, port: number): Handler | null {
+  ports(d: Device): Service[] { if (d.kind === 'router' || d.kind === 'switch') return [...(hasKey(d) && vtyOpen(d, 'ssh') ? [svc('ssh', 'ssh', 22)] : []), ...(vtyOpen(d, 'telnet') ? [svc('telnet', 'telnet', 23)] : []), ...(d.misc.includes('ip http server') ? [svc('http', 'http', 80)] : []), ...(d.misc.includes('ip http secure-server') ? [svc('https', 'https', 443)] : []), ...(d.misc.some(x => /^snmp-server (community|user)/.test(x)) ? [svc('snmp', 'snmp', 161, true, 'udp')] : []), ...(d.misc.some(x => x.startsWith('ntp ')) ? [svc('ntp', 'ntp', 123, true, 'udp')] : [])]; return [...d.svc.filter(s => s.on), ...(d.ctr ?? []).filter(c => c.on && !d.svc.some(s => s.on && s.port === c.port)).map(c => svc('http', 'docker-proxy', c.port))] }
+  accept(d: Device, port: number, src?: Addr): Handler | null {
+    if ((port === 22 || port === 23) && typeof src === 'number' && (d.kind === 'router' || d.kind === 'switch')) { const a = vty(d).find(x => x.startsWith('access-class '))?.split(' ')[1]; if (a && acl(d, a) && !permits(d, a, src)) return null }
     const s = this.ports(d).find(x => x.port === port && x.proto === 'tcp' && x.bind !== 'lo'); if (!s) return null; const tcp = this.net.tcp
-    if (s.name === 'http') return { data: (k, t) => { const m = /^(GET|HEAD) (\S+)/.exec(t), body = `<h1>${d.host}</h1>\n`, ok = m?.[2] === '/'; tcp.send(k, `HTTP/1.1 ${m ? ok ? '200 OK' : '404 Not Found' : '400 Bad Request'}\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: ${ok ? body.length : 0}\r\nConnection: close\r\n\r\n${ok && m[1] === 'GET' ? body : ''}`); tcp.close(k) } }
+    if (s.name === 'https') return { data: (k, t) => { const r = rest(this.net, d, t); tcp.send(k, r); tcp.close(k) } }; if (s.name === 'tacacs') return { data: (k, t) => { const [, u, h, key] = t.split(' '), c = d.rad?.clients.find(x => x.ip === k.c.ra), U = d.rad?.users.find(x => x.u === u); tcp.send(k, !c || c.key !== key ? 'ERROR' : U && hash(U.k) === h ? `PASS ${U.p ?? 1}` : 'FAIL'); tcp.close(k) } }
+    if (s.name === 'http') return { data: (k, t) => { const m = /^(GET|HEAD) (\S+)/.exec(t), body = `<h1>${d.ctr?.find(c => c.on && c.port === port)?.name ?? d.host}</h1>\n`, ok = m?.[2] === '/'; tcp.send(k, `HTTP/1.1 ${m ? ok ? '200 OK' : '404 Not Found' : '400 Bad Request'}\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: ${ok ? body.length : 0}\r\nConnection: close\r\n\r\n${ok && m[1] === 'GET' ? body : ''}`); tcp.close(k) } }
     if (s.name === 'ssh') return { open: k => tcp.send(k, `SSH-2.0-${d.kind === 'linux' ? 'OpenSSH_9.6' : 'Cisco-1.25'}\r\n`) }
     return {}
   }
 
   // ---- UDP ----
   /** false znamená, že na porte nikto nepočúva a odosielateľ dostane Port Unreachable. */
-  udp(d: Device, src: Addr, dst: Addr, u: Udp, i?: Iface): boolean {
+  udp(d: Device, src: Addr, dst: Addr, u: Udp, i?: Iface, p?: Ip): boolean {
+    if (typeof src === 'number') { if (u.ike) return this.net.vpn.ikeIn(d, src, dst as number, u.ike); const r = this.net.mgmt.udp(d, src, dst as number, u, p); if (r !== null) return r }
     if (u.hsrp) { if (i) this.net.fhrp.input(d, i, src as number, u.hsrp); return true } if (u.capwap) { this.net.wlan.capwap(d, src as number, u.capwap); return true } if (u.radius) return this.net.wlan.radius(d, src as number, dst as number, u.radius)
     if (u.dhcp6) { this.net.dhcp6.input(d, i ?? null, src as string, u.dhcp6, u.dp); return true }
     if (u.dhcp) { if (u.dp === 67) this.server(d, i, u.dhcp, dst as number); else if (u.dp === 68) this.client(d, i, u.dhcp); return true }
@@ -69,7 +74,7 @@ export class Services {
   }
   stop(d: Device, i: Iface) { this.dh.delete(d.id + i.name) }
   release(d: Device, i: Iface) { const a = i.ip.find(x => x.dhcp); if (a) { const g = d.routes.find(r => r.dhcp)?.nh; if (g !== undefined) this.net.sendTo(d, a.a, g, { udp: { sp: 68, dp: 67, len: 308, dhcp: { op: 'RELEASE', xid: 0, mac: i.mac, yi: a.a, srv: g } } }, 308) } this.forget(d, i) }
-  forget(d: Device, i: Iface) { this.stop(d, i); i.ip = i.ip.filter(x => !x.dhcp); d.routes = d.routes.filter(r => !r.dhcp); d.dns = d.dns.filter(x => !(x.dhcp && typeof x.a === 'number')) }
+  forget(d: Device, i: Iface) { this.net.rv++; this.stop(d, i); i.ip = i.ip.filter(x => !x.dhcp); d.routes = d.routes.filter(r => !r.dhcp); d.dns = d.dns.filter(x => !(x.dhcp && typeof x.a === 'number')) }
   private client(d: Device, i: Iface | undefined, m: DhcpMsg) {
     if (!i?.dhcp) return; const k = d.id + i.name, c = this.dh.get(k); if (!c || m.xid !== c.xid || m.mac !== i.mac) return; c.say?.(m, i)
     if (m.op === 'OFFER' && c.st === 'DISCOVER') { c.st = 'REQUEST'; const r: DhcpMsg = { op: 'REQUEST', xid: c.xid, mac: i.mac, yi: m.yi, srv: m.srv }; this.net.at(1, () => { c.say?.(r, i); this.bc(d, i, 0, 68, 67, r) }) }
@@ -78,8 +83,9 @@ export class Services {
   }
   private excluded(d: Device, a: number) { return d.dhcpd.excl.some(e => a >= e.a && a <= e.b) }
   private pick(d: Device, P: Pool, mac: string): number | null {
+    const R = d.dhcpd.pools.find(x => x.hw === mac && x.host !== undefined && inNet(x.host, P.n, P.p)); if (R) return R.host!; const res = new Set(d.dhcpd.pools.flatMap(x => x.host !== undefined ? [x.host] : []))
     d.leases = d.leases.filter(l => this.net.s.t - l.t < LEASE); const old = d.leases.find(l => l.mac === mac && l.pool === P.name); if (old && !this.excluded(d, old.ip) && inNet(old.ip, P.n, P.p)) return old.ip
-    const last = (P.n | ~mask(P.p)) >>> 0; for (let a = P.n + 1; a < last; a++) if (!this.excluded(d, a) && !d.leases.some(l => l.ip === a) && !d.ifs.some(i => i.ip.some(x => x.a === a)) && !d.arp.some(e => e.ip === a && e.st === 'ok' && e.mac !== mac)) return a; return null
+    const last = (P.n | ~mask(P.p)) >>> 0; for (let a = P.n + 1; a < last; a++) if (!this.excluded(d, a) && !res.has(a) && !d.leases.some(l => l.ip === a) && !d.ifs.some(i => i.ip.some(x => x.a === a)) && !d.arp.some(e => e.ip === a && e.st === 'ok' && e.mac !== mac)) return a; return null
   }
   /** Broadcast klienta prepošle ako unicast na adresu z ip helper-address, odpoveď servera vráti do siete klienta. */
   private relay(d: Device, i: Iface | undefined, m: DhcpMsg): boolean {

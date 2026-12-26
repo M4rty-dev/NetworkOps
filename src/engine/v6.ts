@@ -1,6 +1,7 @@
 import { ANY6, eui64, in6, isLL, isMC, lla, mcMac, net6, NODES, ROUTERS, solicited, str6 } from './ip6'
 import { has, isL3, val } from './l2'
 import type { Net } from './net'
+import { check6 } from './acl'
 import type { Addr6, Device, Icmp6, Iface, Ip6, NdEntry, RibRoute6 } from './types'
 
 const REACH = 30_000, LIFE = 1_800_000, RA_EVERY = 200_000
@@ -52,6 +53,7 @@ export class V6 {
     const out: RibRoute6[] = []; for (const i of d.ifs) if (on6(i) && (ios(d) ? this.net.link(d, i).up : i.up && d.on)) for (const a of i.ip6) if (!isLL(a.a) && !a.dup && a.how !== 'dhcp') { if (!out.some(r => r.src === 'C' && r.out === i.name && r.p === a.p && r.n === net6(a.a, a.p))) out.push({ src: 'C', n: net6(a.a, a.p), p: a.p, ad: 0, out: i.name }); if (ios(d) && a.p < 128) out.push({ src: 'L', n: a.a, p: 128, ad: 0, out: i.name }) }
     const conn = out.filter(r => r.src === 'C'), cand: RibRoute6[] = [], live = (n?: string) => { const i = d.ifs.find(x => x.name === n); return !!i && on6(i) && (ios(d) ? this.net.link(d, i).up : i.up) }
     for (const r of d.routes6) { if (r.ra !== undefined && this.net.s.t - r.ra > LIFE) continue; const src = r.ra !== undefined ? 'ND' as const : 'S' as const; if (r.nh === undefined || isLL(r.nh)) { if (live(r.dev)) cand.push({ ...r, src, out: r.dev!, via: r.nh }); continue } const c = conn.filter(c => in6(r.nh!, c.n, c.p) && (!r.dev || r.dev === c.out)).sort((a, b) => b.p - a.p)[0]; if (c) cand.push({ ...r, src, out: c.out, via: r.nh }) }
+    if (d.ospf?.v3) for (const r of d.ospf.v3.rt) { const L = r.nh.filter(h => live(h.ifn)) as { ifn: string; via?: string }[]; if (!L.length) continue; const [a, ...b] = L; cand.push({ src: 'O', n: r.n as string, p: r.p, ad: 110, out: a.ifn, dev: a.ifn, ...(a.via ? { nh: a.via, via: a.via } : {}), metric: r.cost, ...(r.ext ? { ext: true as const } : {}), ...(b.length ? { alt: b.map(h => ({ out: h.ifn, via: h.via })) } : {}) }) }
     for (const r of cand) if (!out.some(o => o.n === r.n && o.p === r.p) && !cand.some(o => o !== r && o.n === r.n && o.p === r.p && (o.ad < r.ad || (o.ad === r.ad && cand.indexOf(o) < cand.indexOf(r))))) out.push(r); return out
   }
   lookup(d: Device, a: string): RibRoute6 | null { let b: RibRoute6 | null = null; for (const r of this.rib(d)) if (in6(a, r.n, r.p) && (!b || r.p > b.p)) b = r; return b }
@@ -61,8 +63,11 @@ export class V6 {
   send(d: Device, p: Omit<Ip6, 'n'>, ifn?: string): 'ok' | 'noroute' | 'big' {
     const q: Ip6 = { ...p, n: ++this.seq }; if (this.own(d, q.dst)) { this.net.at(.05, () => this.deliver(d, null, q)); return 'ok' }
     if (isMC(q.dst) || isLL(q.dst)) { const i = d.ifs.find(x => x.name === ifn); if (!i || !on6(i)) return 'noroute'; if (isMC(q.dst)) this.tx(d, i, q, mcMac(q.dst)); else this.l2(d, i, q.dst, q); return 'ok' }
-    const r = this.lookup(d, q.dst); if (!r) return 'noroute'; const i = d.ifs.find(x => x.name === r.out)!; if (q.len + 40 > i.mtu) return 'big'; this.l2(d, i, r.via ?? q.dst, q); return 'ok'
+    const r = this.lookup(d, q.dst); if (!r) return 'noroute'; const h = this.hop(r, q), i = d.ifs.find(x => x.name === h.out)!; if (q.len + 40 > i.mtu) return 'big'; this.l2(d, i, h.via ?? q.dst, q); return 'ok'
   }
+  private hop(r: RibRoute6, p: { src: string; dst: string }): { out: string; via?: string } { if (!r.alt) return r; const L = [{ out: r.out, via: r.via }, ...r.alt], n = (a: string) => parseInt(a.slice(-6), 16) ^ parseInt(a.slice(8, 14), 16); return L[((n(p.src) ^ n(p.dst)) >>> 0) % L.length] }
+  /** ipv6 traffic-filter na rozhraní */
+  private filter(d: Device, i: Iface, dir: 'in' | 'out', p: Ip6, back: Iface): boolean { if (!ios(d)) return true; const n = i.cfg.find(x => x.startsWith('ipv6 traffic-filter ') && x.endsWith(' ' + dir))?.split(' ')[2]; if (!n) return true; const r = check6(d, n, p); if (!r.ok && !isMC(p.dst)) this.err(d, p, 1, 1, back); return r.ok }
   private tx(d: Device, i: Iface, p: Omit<Ip6, 'n'> & { n?: number }, mac: string) { this.net.send(d, i, { src: i.mac, dst: mac, type: 0x86dd, len: Math.max(64, p.len + 58), ip6: { ...p, n: p.n ?? ++this.seq } }) }
 
   // ---- Neighbor Discovery ----
@@ -83,7 +88,7 @@ export class V6 {
 
   // ---- príjem ----
   input(d: Device, i: Iface, p: Ip6) {
-    if (!on6(i)) return; const c = p.icmp
+    if (!on6(i)) return; if (!this.filter(d, i, 'in', p, i)) return; const c = p.icmp; if (p.ospf) { this.net.ospf.input(d, i, p.src, p.ospf); return }
     if (c && c.type >= 133 && c.type <= 136) {
       if (p.hl !== 255) return
       if (c.type === 135) { const mine = i.ip6.find(a => a.a === c.target); if (p.src === ANY6) { if (mine && !mine.dup) this.na(d, i, c.target!, NODES, mcMac(NODES), false); return } if (c.lladdr) this.note(d, i, p.src, c.lladdr, false); if (mine && !mine.dup) this.na(d, i, c.target!, p.src, c.lladdr ?? '', true) }
@@ -93,7 +98,7 @@ export class V6 {
     }
     if (isMC(p.dst) || this.own(d, p.dst)) { this.deliver(d, i, p); return } if (!routes6(d) || isLL(p.dst) || isLL(p.src)) return
     if (p.hl <= 1) { this.err(d, p, 3, 0, i); return } const r = this.lookup(d, p.dst); if (!r) { this.err(d, p, 1, 0, i); return }
-    const o = d.ifs.find(x => x.name === r.out)!; if (p.len + 40 > o.mtu) { this.err(d, p, 2, 0, i, o.mtu); return } this.net.at(.05, () => this.l2(d, o, r.via ?? p.dst, { ...p, hl: p.hl - 1 }))
+    const h = this.hop(r, p), o = d.ifs.find(x => x.name === h.out)!; if (!this.filter(d, o, 'out', p, i)) return; if (p.len + 40 > o.mtu) { this.err(d, p, 2, 0, i, o.mtu); return } this.net.at(.05, () => this.l2(d, o, h.via ?? p.dst, { ...p, hl: p.hl - 1 }))
   }
   private na(d: Device, i: Iface, target: string, dst: string, mac: string, sol: boolean) { this.net.at(ios(d) ? .4 : .1, () => this.tx(d, i, { src: target, dst, hl: 255, nh: 58, len: 32, icmp: this.icmp(136, { target, lladdr: i.mac, solicited: sol, router: routes6(d) }) }, mac || mcMac(NODES))) }
   private err(d: Device, p: Ip6, type: number, code: number, i: Iface | null, mtu?: number) { if (p.src === ANY6 || (p.icmp && p.icmp.type < 128)) return; const c = this.icmp(type, { code, len: 48, inner: p, ...(mtu ? { mtu } : {}) }); if (this.own(d, p.src)) { this.net.at(.01, () => this.deliver(d, i, { src: p.src, dst: p.src, hl: 64, nh: 58, len: 48, icmp: c, n: ++this.seq })); return } const g = i?.ip6.find(a => !isLL(a.a) && !a.dup)?.a ?? this.srcFor(d, p.src, i?.name); if (g) this.send(d, { src: isLL(p.src) ? ll(i!)!.a : g, dst: p.src, hl: ios(d) ? 255 : 64, nh: 58, len: 48, icmp: c }, i?.name) }

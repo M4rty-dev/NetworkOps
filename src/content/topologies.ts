@@ -4,9 +4,11 @@ import { str6 } from '../engine/ip6'
 import { Rng } from '../engine/rng'
 import type { Device, Iface } from '../engine/types'
 
+import { camp, macNet, managed, virt } from './labnets'
 import { campusTopo, staticTopo, vlanTopo, wlanTopo } from './topologies2'
+import { bankTopo, bbrTopo, cloudTopo, dcTopo, ecampusTopo, ospfTopo, schoolTopo, vpnTopo } from './topologies3'
 
-export type TopoId = 'office' | 'two' | 'branch' | 'home' | 'vlan' | 'campus' | 'static' | 'wlan'
+export type TopoId = 'office' | 'two' | 'branch' | 'home' | 'vlan' | 'campus' | 'static' | 'wlan' | 'ospf' | 'vpn' | 'bbranch' | 'bank' | 'dc' | 'school' | 'ecampus' | 'cloud'
 /** Zdravá sieť a úlohy zariadení v nej. Poruchy pracujú s úlohami, nie s konkrétnymi názvami. */
 export interface Topo {
   id: TopoId; name: string; net: Net
@@ -63,8 +65,8 @@ const home = (seed: number): Topo => {
   b.cable('u0:eth0', 'sw1:Fa0/1'); b.cable('srv:eth0', 'sw2:Fa0/1'); b.cable('r1:Gi0/0/0', 'sw1:Gi0/1'); b.cable('r1:Gi0/0/1', 'sw2:Gi0/1'); b.cable('r1:Gi0/1/0', 'isp:wan0')
   return { id: 'home', name: 'Homelab', net: b.done(), users: ['u0'], server: 'srv', r: 'r1', sw: 'sw1', sw2: 'sw2', dept: 'Homelab', site: 'Doma', internet: PUB, wan: 'Gi0/1/0' }
 }
-export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home, vlan: vlanTopo, campus: campusTopo, static: staticTopo, wlan: wlanTopo }
-export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab', vlan: 'VLAN a Router-on-a-Stick', campus: 'Budova s L3 switchmi', static: 'Tri routery', wlan: 'Wi-Fi s WLC' }
+export const TOPO: Record<TopoId, (seed: number) => Topo> = { office, two, branch, home, vlan: vlanTopo, campus: campusTopo, static: staticTopo, wlan: wlanTopo, ospf: ospfTopo, vpn: vpnTopo, bbranch: bbrTopo, bank: bankTopo, dc: dcTopo, school: schoolTopo, ecampus: ecampusTopo, cloud: cloudTopo }
+export const TOPO_NAME: Record<TopoId, string> = { office: 'Jedna LAN', two: 'Dve LAN a router', branch: 'Centrála a pobočka', home: 'Homelab', vlan: 'VLAN a Router-on-a-Stick', campus: 'Budova s L3 switchmi', static: 'Tri routery', wlan: 'Wi-Fi s WLC', ospf: 'Tri mestá s OSPF', vpn: 'Dve lokality cez internet', bbranch: 'Banková pobočka', bank: 'Centrála banky', dc: 'Dátové centrum', school: 'Školská sieť', ecampus: 'Podnikový areál', cloud: 'Hybridný cloud' }
 export const addrOf = (net: Net, id: string) => net.dev(id).ifs.find(i => i.ip[0])!.ip[0].a
 export const S = (net: Net, id: string) => str(addrOf(net, id))
 /** Prevádzka pred incidentom: naplní ARP a MAC tabuľky aj počítadlá skutočnými paketmi. */
@@ -80,5 +82,7 @@ export const docOf = (net: Net): Doc => ({
 })
 /** Homelab na cvičenie príkazov, navyše s Windows stanicou v LAN1 */
 export const practiceNet = (seed: number): Topo => { const t = home(seed), b = new Builder(seed); b.s = t.net.s; b.k = 500; b.host('w0', 'pc-win', '10.10.10.51/24', '10.10.10.1', { x: 520, y: 430, label: 'Windows', model: 'Workstation Windows', os: 'win' }); b.cable('w0:eth0', 'sw1:Fa0/2'); const s = b.s.devs.find(d => d.id === 'srv')!; s.zone = [{ name: 'firma.example', type: 'NS', value: 'srv-infra-01.firma.example' }, { name: 'srv-infra-01.firma.example', type: 'A', value: '10.10.20.50' }, { name: 'intranet.firma.example', type: 'CNAME', value: 'srv-infra-01.firma.example' }]; return { ...t, net: b.done() } }
+/** Ukážky, ktoré potrebujú server správy, hypervízor, kontajnery alebo L3 switch */
+const EXTRA: Record<string, [(seed: number) => Net, string, string]> = { m0: [managed, 'mon', 'mon'], d0: [virt, 'dck', 'kvm'], k0: [virt, 'kvm', 'dck'], d1: [camp, 'd1', 'pc1'], a0: [macNet, 'mac', 'srv'] }
 /** Sieť pre krátku úlohu ku príkazu. Bezdrôtové príkazy majú vlastnú, s AP a WLC. */
-export const exampleNet = (dev: string, seed: number): { t: Topo; dev: string } => dev === 'n0' || dev === 'n1' ? { t: TOPO.wlan(seed), dev: dev === 'n0' ? 'u0' : 'u1' } : { t: practiceNet(seed), dev }
+export const exampleNet = (dev: string, seed: number): { t: Topo; dev: string } => EXTRA[dev] ? { t: { ...home(seed), net: EXTRA[dev][0](seed), users: [EXTRA[dev][1]], server: EXTRA[dev][2] }, dev: EXTRA[dev][1] } : dev === 'n0' || dev === 'n1' ? { t: TOPO.wlan(seed), dev: dev === 'n0' ? 'u0' : 'u1' } : { t: practiceNet(seed), dev }

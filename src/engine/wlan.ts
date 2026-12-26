@@ -1,5 +1,6 @@
 import type { Net } from './net'
 import { BCAST } from './ip'
+import { val } from './l2'
 import type { Cable, Device, Frame, Iface, Radio, RadiusMsg, Udp, WifiClient, Wlan as W } from './types'
 
 export interface Seen { ap: Device; radio: Radio; wlan: W; rssi: number; bssid: string; /** WLC, ktorý AP riadi */ wlc: Device | null }
@@ -18,7 +19,9 @@ export class Wlan {
   wlcOf(ap: Device) { return ap.wl?.joined ? this.net.dev(ap.wl.joined) ?? null : null }
   /** Siete, ktoré AP práve vysiela */
   wlans(ap: Device): W[] { const L = ap.wl!.ctl ? this.wlcOf(ap)?.wl?.wlans ?? [] : ap.wl!.wlans; return L.filter(w => w.on) }
-  scan(c: WifiClient): Seen[] { return this.net.s.devs.filter(d => d.kind === 'ap' && d.on && c.dist[d.id] !== undefined).flatMap(ap => (ap.wl!.radios ?? []).filter(r => r.on && c.bands.includes(r.band)).flatMap(r => this.wlans(ap).map(w => ({ ap, radio: r, wlan: w, rssi: rssi(c.dist[ap.id], r.band), bssid: bssid(ap, r, w), wlc: this.wlcOf(ap) })))).filter(x => x.rssi >= MIN - 8).sort((a, b) => b.rssi - a.rssi) }
+  /** AP bez napájania z PoE portu nevysiela. */
+  power(ap: Device) { const p = this.net.peer(ap, ap.ifs[0]); return !p || val(p.i.cfg, 'power inline') !== 'never' }
+  scan(c: WifiClient): Seen[] { return this.net.s.devs.filter(d => d.kind === 'ap' && d.on && this.power(d) && c.dist[d.id] !== undefined).flatMap(ap => (ap.wl!.radios ?? []).filter(r => r.on && c.bands.includes(r.band)).flatMap(r => this.wlans(ap).map(w => ({ ap, radio: r, wlan: w, rssi: rssi(c.dist[ap.id], r.band), bssid: bssid(ap, r, w), wlc: this.wlcOf(ap) })))).filter(x => x.rssi >= MIN - 8).sort((a, b) => b.rssi - a.rssi) }
   /** Prepočíta, ku ktorému AP je ktorý klient pripojený. */
   update() {
     for (const { d, i, w } of this.clients()) {
@@ -70,8 +73,10 @@ export class Wlan {
     const b = `${d.id}|${k}`; if (this.busy.has(b)) return; this.busy.add(b); const at = s.wlc ?? s.ap, R = at.wl!.radius, id = ++this.net.s.seq; let n = 0, end = false; const fin = (ok: boolean) => { if (end) return; end = true; this.busy.delete(b); this.wait.delete(id); w.why = undefined; w.eap = { k, ok }; this.net.refresh() }
     this.wait.set(id, m => fin(m.op === 'Access-Accept')); const go = () => { if (end) return; if (!R || n++ >= 3) { end = true; this.busy.delete(b); this.wait.delete(id); w.why = DEAD; w.eap = { k, ok: false }; this.net.refresh(); return } const src = this.net.srcFor(at, R.ip); if (src) this.net.sendIp(at, { src, dst: R.ip, ttl: 255, proto: 17, df: false, len: 148, udp: { sp: 1812, dp: 1812, len: 120, radius: { id, op: 'Access-Request', user: w.user ?? '', k: w.key, sec: R.key } } }); this.net.at(2000, go) }; this.net.at(20, go)
   }
+  /** Overenie správcu zariadenia cez RADIUS. null znamená, že server neodpovedal. */
+  ask(at: Device, ip: number, sec: string, user: string, k: string, cb: (m: RadiusMsg | null) => void) { const id = ++this.net.s.seq; let n = 0, end = false; const fin = (m: RadiusMsg | null) => { if (end) return; end = true; this.wait.delete(id); cb(m) }; this.wait.set(id, fin); const go = () => { if (end) return; const src = this.net.srcFor(at, ip); if (n++ >= 3 || !src) { fin(null); return } this.net.sendIp(at, { src, dst: ip, ttl: 255, proto: 17, df: false, len: 148, udp: { sp: 1645, dp: 1812, len: 120, radius: { id, op: 'Access-Request', user, k, sec } } }); this.net.at(3000, go) }; go() }
   radius(d: Device, src: number, dst: number, m: RadiusMsg): boolean {
     if (m.op !== 'Access-Request') { this.wait.get(m.id)?.(m); return true } if (!d.svc.some(s => s.on && s.unit === 'freeradius')) return false; const c = d.rad?.clients.find(x => x.ip === src); if (!c || c.key !== m.sec) return true
-    const ok = !!d.rad!.users.some(u => u.u === m.user && u.k === m.k); this.net.at(3, () => this.net.sendIp(d, { src: dst, dst: src, ttl: 64, proto: 17, df: false, len: 80, udp: { sp: 1812, dp: 1812, len: 52, radius: { ...m, op: ok ? 'Access-Accept' : 'Access-Reject', k: '', sec: '' } } })); return true
+    const U = d.rad!.users.find(u => u.u === m.user && u.k === m.k), ok = !!U; this.net.at(3, () => this.net.sendIp(d, { src: dst, dst: src, ttl: 64, proto: 17, df: false, len: 80, udp: { sp: 1812, dp: 1812, len: 52, radius: { ...m, op: ok ? 'Access-Accept' : 'Access-Reject', k: '', sec: '', ...(U?.p ? { p: U.p } : {}) } } })); return true
   }
 }

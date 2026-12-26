@@ -11,11 +11,14 @@ import { str } from '../engine/ip'
 import { app, MODE, useApp } from './app'
 import { isPc, ledOf, PH, Plate, PW } from './faceplate'
 import { clock, useSession, type Session } from './session'
+import { useNarrow } from './mobile'
+import { PhoneTerm } from './phoneterm'
 import type { Term } from './term'
 
-export const TermView = ({ t, focus }: { t: Term; focus?: boolean }) => { const r = useRef<HTMLDivElement>(null); useEffect(() => { const el = r.current!; t.mount(el); const o = new ResizeObserver(() => t.fit()); o.observe(el); if (focus) t.focus(); return () => o.disconnect() }, [t]); return <div className="term-box" ref={r} onMouseDown={() => setTimeout(() => t.focus())} /> }
+export const TermView = (p: { t: Term; focus?: boolean }) => useNarrow() ? <PhoneTerm t={p.t} /> : <DeskTerm {...p} />
+const DeskTerm = ({ t, focus }: { t: Term; focus?: boolean }) => { const r = useRef<HTMLDivElement>(null); useEffect(() => { const el = r.current!; t.mount(el); const o = new ResizeObserver(() => t.fit()); o.observe(el); if (focus) t.focus(); return () => o.disconnect() }, [t]); return <div className="term-box" ref={r} onMouseDown={() => setTimeout(() => t.focus())} /> }
 
-export const osOf = (d: Device) => isIos(d) ? 'ios' as const : d.os === 'win' ? 'win' as const : 'linux' as const
+export const osOf = (d: Device) => isIos(d) ? 'ios' as const : d.os === 'win' ? 'win' as const : d.os === 'mac' ? 'mac' as const : 'linux' as const
 const LINK: Record<string, string> = { ok: 'linka funguje', admin: 'port je vypnutý v konfigurácii', nocable: 'bez signálu', peer: 'druhá strana je vypnutá', speed: 'rozdielna rýchlosť', off: 'zariadenie je vypnuté', err: 'port vypla ochrana (err-disabled)', radio: 'karta nie je pripojená k žiadnej sieti' }
 /** Úloha portu switcha na vrstve 2, v režimoch so živým stavom */
 const l2text = (s: Session, d: Device, i: Device['ifs'][number]) => { if (d.kind !== 'switch' || i.l3) return ''; const w = s.net.l2.sw(d), p = s.net.l2.port(d, i); if (!p?.up) return ''; const V = [...w.vl].filter(v => s.net.l2.carries(w, p, v)).sort((a, b) => a - b), b = V.filter(v => s.net.l2.fwd(w, p, v) !== 'FWD'); return (p.trunk ? `, trunk, VLAN ${V.join(', ') || 'žiadna'}` : `, access VLAN ${p.acc}`) + (b.length ? `, STP blokuje VLAN ${b.join(', ')}` : '') }

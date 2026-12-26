@@ -6,7 +6,7 @@ import type { Device, Frame, Iface } from './types'
 /** Riadky nastavenia rozhrania alebo zariadenia: hodnota za kľúčom, '' pri príznaku, undefined keď riadok nie je */
 export const val = (L: string[], k: string) => L.find(x => x === k || x.startsWith(k + ' '))?.slice(k.length + 1)
 export const has = (L: string[], k: string) => L.includes(k)
-const RANK = ['encapsulation', 'no switchport', 'switchport access', 'switchport trunk native', 'switchport trunk allowed', 'switchport mode', 'switchport nonegotiate', 'switchport voice', 'switchport port-security', 'ip dhcp', 'ip arp', 'ip helper', 'mdix', 'no cdp', 'channel-group', 'spanning-tree', 'standby', 'ipv6']
+const RANK = ['encapsulation', 'no switchport', 'switchport access', 'switchport trunk native', 'switchport trunk allowed', 'switchport mode', 'switchport nonegotiate', 'switchport voice', 'switchport port-security', 'ip dhcp', 'ip arp', 'ip verify', 'storm-control', 'power inline', 'vrf forwarding', 'ip helper', 'mdix', 'no cdp', 'channel-group', 'spanning-tree', 'standby', 'ipv6']
 export const sortCfg = (L: string[]) => [...L].sort((a, b) => { const r = (x: string) => { const k = RANK.findIndex(y => x.startsWith(y)); return k < 0 ? 99 : k }; return r(a) - r(b) || (a < b ? -1 : a > b ? 1 : 0) })
 /** Nastaví riadok začínajúci kľúčom k. null ho zmaže. */
 export const put = (i: Iface, k: string, v: string | null) => { i.cfg = i.cfg.filter(x => x !== k && !x.startsWith(k + ' ')); if (v !== null) i.cfg = sortCfg([...i.cfg, v ? `${k} ${v}` : k]) }
@@ -22,7 +22,7 @@ export interface Tree { on: boolean; bid: Bid; root: Bid; cost: number; rp: Port
 /** Logický port switcha: fyzický port alebo celý Port-channel */
 export interface Port { d: Device; i: Iface; mem: Iface[]; up: boolean; mbps: number; full: boolean; trunk: boolean; acc: number; voice: number; native: number; allow: Set<number> | null; peer: Port | null; ext: boolean; pf: boolean; num: number }
 export interface Chan { id: number; po: Iface; proto: 'LACP' | 'PAgP' | '-'; mem: { i: Iface; f: 'P' | 'I' | 's' | 'D' }[] }
-export interface Sw { d: Device; ports: Port[]; by: Map<string, Port>; vl: Set<number>; trees: Map<number, Tree>; chans: Chan[]; storm: Set<number> }
+export interface Sw { d: Device; ports: Port[]; by: Map<string, Port>; vl: Set<number>; trees: Map<number, Tree>; chans: Chan[]; storm: Set<number>; /** L3 Port-channel a jeho zapojené porty */ l3: Map<string, Iface[]> }
 
 const FD = 15_000, MAXAGE = 20_000
 export const isL3 = (d: Device) => d.kind === 'switch' && /^WS-C3/.test(d.model)
@@ -54,13 +54,16 @@ export class L2 {
   constructor(private net: Net) {}
   sw(d: Device): Sw { if (!this.view || this.ver !== this.net.ver) { this.ver = this.net.ver; this.view = this.build() } return this.view.get(d.id)! }
   port(d: Device, i: Iface) { return this.sw(d).by.get(i.name) }
+  /** Zapojení členovia L3 Port-channel */
+  bundle(d: Device, i: Iface): Iface[] { return d.kind === 'switch' ? this.sw(d).l3.get(i.name) ?? [] : [] }
+  pickMember(d: Device, M: Iface[], f: Frame) { return this.choose(d, M, f) }
 
   // ---- výpočet ----
   private build() {
     const net = this.net, V = new Map<string, Sw>(), S = net.s.devs.filter(d => d.kind === 'switch'), flag = new Map<Iface, 'P' | 'I' | 's' | 'D'>()
     // EtherChannel: najprv zhoda nastavenia na vlastnej strane, potom dohoda s druhou stranou
     const po = (d: Device, id: number) => d.ifs.find(i => i.name === 'Port-channel' + id), sus = new Set<Iface>()
-    for (const d of S) for (const i of d.ifs) { const c = chan(i); if (!c) continue; const p = po(d, c.id); if (p && sig(p) !== sig(i)) sus.add(i) }
+    for (const d of S) for (const i of d.ifs) { const c = chan(i); if (!c) continue; const p = po(d, c.id); if (p && (sig(p) !== sig(i) || p.l3 !== i.l3)) sus.add(i) }
     for (const d of S) for (const i of d.ifs) {
       const c = chan(i); if (!c) continue; const l = net.link(d, i), q = net.peer(d, i); if (!l.up || !q) { flag.set(i, 'D'); continue } if (sus.has(i)) { flag.set(i, 's'); continue }
       const o = q.d.kind === 'switch' ? chan(q.i) : null, m = c.mode; flag.set(i, m === 'on' ? 'P' : o && !sus.has(q.i) && ((m === 'active' && /active|passive/.test(o.mode)) || (m === 'passive' && o.mode === 'active') || (m === 'desirable' && /desirable|auto/.test(o.mode)) || (m === 'auto' && o.mode === 'desirable')) ? 'P' : 'I')
@@ -68,11 +71,11 @@ export class L2 {
     // členovia jednej skupiny musia viesť do tej istej skupiny toho istého suseda a mať rovnakú rýchlosť
     for (const d of S) { const G = new Map<number, Iface[]>(); for (const i of d.ifs) { const c = chan(i); if (c && flag.get(i) === 'P') G.set(c.id, [...(G.get(c.id) ?? []), i]) } for (const L of G.values()) { const k = (i: Iface) => { const q = net.peer(d, i)!; return `${q.d.id}|${chan(q.i)?.id}|${net.link(d, i).speed}` }; for (const i of L) if (chan(i)!.mode !== 'on' ? k(i) !== k(L[0]) : net.link(d, i).speed !== net.link(d, L[0]).speed) flag.set(i, 's') } }
     for (const d of S) {
-      const ports: Port[] = [], by = new Map<string, Port>(), chans: Chan[] = [], phys = d.ifs.filter(i => !i.virt)
+      const ports: Port[] = [], by = new Map<string, Port>(), chans: Chan[] = [], phys = d.ifs.filter(i => !i.virt), l3 = new Map<string, Iface[]>()
       const mk = (i: Iface, mem: Iface[], num: number): Port => { const L = mem.map(m => net.link(d, m)).filter(l => l.up); return { d, i, mem, up: i.up && L.length > 0, mbps: L.reduce((s, l) => s + l.speed, 0), full: L.every(l => l.dup === 'full'), trunk: false, acc: +(val(i.cfg, 'switchport access vlan') ?? 1), voice: +(val(i.cfg, 'switchport voice vlan') ?? 0), native: +(val(i.cfg, 'switchport trunk native vlan') ?? 1), allow: this.allowed(i), peer: null, ext: false, pf: false, num } }
-      for (const i of d.ifs) if (i.name.startsWith('Port-channel') && !i.l3) { const id = +i.name.slice(12), M = phys.filter(x => chan(x)?.id === id), mem = M.filter(x => flag.get(x) === 'P'), m0 = M[0] && chan(M[0])!.mode; chans.push({ id, po: i, proto: !m0 || m0 === 'on' ? '-' : /active|passive/.test(m0) ? 'LACP' : 'PAgP', mem: M.map(x => ({ i: x, f: flag.get(x)! })) }); const p = mk(i, mem, 64 + id); ports.push(p); by.set(i.name, p); for (const x of mem) by.set(x.name, p) }
+      for (const i of d.ifs) if (i.name.startsWith('Port-channel')) { const id = +i.name.slice(12), M = phys.filter(x => chan(x)?.id === id), mem = M.filter(x => flag.get(x) === 'P'), m0 = M[0] && chan(M[0])!.mode; chans.push({ id, po: i, proto: !m0 || m0 === 'on' ? '-' : /active|passive/.test(m0) ? 'LACP' : 'PAgP', mem: M.map(x => ({ i: x, f: flag.get(x)! })) }); if (i.l3) { l3.set(i.name, i.up ? mem : []); continue } const p = mk(i, mem, 64 + id); ports.push(p); by.set(i.name, p); for (const x of mem) by.set(x.name, p) }
       phys.forEach((i, k) => { if (i.l3 || by.has(i.name) || flag.get(i) === 's') return; const p = mk(i, [i], k + 1); ports.push(p); by.set(i.name, p) })
-      V.set(d.id, { d, ports, by, vl: new Set((d.vlans ?? [{ id: 1, name: 'default' }]).map(v => v.id)), trees: new Map(), chans, storm: new Set() })
+      V.set(d.id, { d, ports, by, vl: new Set((d.vlans ?? [{ id: 1, name: 'default' }]).map(v => v.id)), trees: new Map(), chans, storm: new Set(), l3 })
     }
     // druhá strana a dohoda DTP
     for (const s of V.values()) for (const p of s.ports) { if (!p.up) continue; const q = net.peer(s.d, p.mem.find(m => net.link(s.d, m).up)!)!; p.peer = V.get(q.d.id)?.by.get(q.i.name) ?? null; p.ext = !p.peer }
@@ -130,6 +133,7 @@ export class L2 {
     for (const d of net.s.devs) if (d.kind === 'switch' && d.on) {
       const s = this.sw(d); for (const p of s.ports) if (p.peer && [...this.sw(p.peer.d).trees.values()].some(t => t.on)) { const g = val(p.i.cfg, 'spanning-tree bpduguard'); if (g === 'enable' || (g !== 'disable' && p.pf && has(d.misc, 'spanning-tree portfast bpduguard default'))) for (const m of p.mem) kill(d, m, 'bpduguard', `%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port ${shortIf(m.name)} with BPDU Guard enabled. Disabling port.`) }
       for (const c of s.chans) { const A = c.mem.filter(m => chan(m.i)!.mode === 'on' && m.f === 'P' && (() => { const q = net.peer(d, m.i)!; return q.d.kind === 'switch' && chan(q.i)?.mode !== 'on' })()); const mk = `${d.id}|${c.id}|mis`; if (A.length < 2) this.rate.delete(mk); else if (!this.rate.has(mk)) { this.rate.set(mk, { t: net.s.t, n: 0 }); this.later(net.s.t + 15_000) } else if (net.s.t - this.rate.get(mk)!.t >= 15_000) for (const m of A) kill(d, m.i, 'channel-misconfig', `%SPANTREE-2-CHNL_MISCFG: Detected loop due to etherchannel misconfiguration of ${shortIf(c.po.name)} ${shortIf(m.i.name)}`) }
+      for (const v of s.storm) for (const p of s.ports) if (p.up && p.peer && this.carries(s, p, v) && val(p.i.cfg, 'storm-control broadcast level') && val(p.i.cfg, 'storm-control action') === 'shutdown') for (const m of p.mem) kill(d, m, 'storm-control', `%STORM_CONTROL-3-SHUTDOWN: A packet storm was detected on ${shortIf(m.name)}. The interface has been disabled.`)
       const live = new Set<string>(); for (const [v, t] of s.trees) for (const p of t.ports.keys()) live.add(`${v}|${p.i.name}`); for (const k of Object.keys(d.stp ?? {})) if (!live.has(k)) { delete d.stp![k] }
       for (const [v, t] of s.trees) { const k = `${d.id}|${v}`, now = [...t.ports].filter(([, x]) => !x.edge && x.st === 'FWD').map(([p]) => p.i.name).join(), was = this.fw.get(k); if (was !== undefined && was !== now) this.flush(d, v); this.fw.set(k, now); for (const [p, x] of t.ports) { const e = `${k}|${p.i.name}`, o = this.inc.get(e); if (x.inc !== o) { if (x.inc) { const o6 = `VLAN${String(v).padStart(4, '0')}`; if (x.inc === 'ROOT_Inc') net.log(d, `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${p.i.name} on ${o6}.`); else if (x.inc === 'PVID_Inc') { net.log(d, `%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch discovered on ${p.i.name} (${p.native}), with ${p.peer!.d.host} ${p.peer!.i.name} (${p.peer!.native}).`); net.log(d, `%SPANTREE-2-BLOCK_PVID_LOCAL: Blocking ${p.i.name} on ${o6}. Inconsistent local vlan.`) } else net.log(d, `%SPANTREE-7-BLOCK_PORT_TYPE: Blocking ${p.i.name} on ${o6}. Inconsistent port type.`) } this.inc.set(e, x.inc) } } }
     }
@@ -158,7 +162,8 @@ export class L2 {
     return L.filter(p => p !== from && this.carries(s, p, v) && this.fwd(s, p, v) === 'FWD' && !(p.voice === v && p.acc !== v && !p.trunk && !hit)).map(p => ({ i: this.member(p, f), f: (p.trunk && v !== p.native) || (!p.trunk && v !== p.acc) ? { ...f, vlan: v, len: f.len + 4 } : f }))
   }
   /** EtherChannel vyberá linku podľa adresy, jeden tok ide preto vždy jednou linkou. */
-  member(p: Port, f: Frame) { const L = p.mem.filter(m => this.net.link(p.d, m).up); if (L.length === 1) return L[0]; const how = val(p.d.misc, 'port-channel load-balance') ?? 'src-mac', n = (m: string) => parseInt(m.slice(-4), 16), k = how.includes('ip') && f.ip ? (how === 'src-ip' ? f.ip.src : how === 'dst-ip' ? f.ip.dst : f.ip.src ^ f.ip.dst) : how === 'dst-mac' ? n(f.dst) : how === 'src-dst-mac' ? n(f.src) ^ n(f.dst) : n(f.src); return L[(k >>> 0) % L.length] }
+  member(p: Port, f: Frame) { return this.choose(p.d, p.mem.filter(m => this.net.link(p.d, m).up), f) }
+  private choose(d: Device, L: Iface[], f: Frame) { if (L.length === 1) return L[0]; const how = val(d.misc, 'port-channel load-balance') ?? 'src-mac', n = (m: string) => parseInt(m.slice(-4), 16), k = how.includes('ip') && f.ip ? (how === 'src-ip' ? f.ip.src : how === 'dst-ip' ? f.ip.dst : f.ip.src ^ f.ip.dst) : how === 'dst-mac' ? n(f.dst) : how === 'src-dst-mac' ? n(f.src) ^ n(f.dst) : n(f.src); return L[(k >>> 0) % L.length] }
 
   // ---- ochrany ----
   private secure(d: Device, p: Port, v: number, f: Frame): boolean {
@@ -178,6 +183,10 @@ export class L2 {
         if (srv || m.gi) { if (this.slow(d.id + p.i.name + 'sn', 5000)) this.net.log(d, `%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port, message type: DHCP${m.op}, MAC sa: ${macDot(f.src)}`); return false } if (m.mac !== f.src) return false }
       if (m.op === 'ACK') { const e = d.macs.find(x => x.mac === m.mac && (x.vlan ?? 1) === v), q = e && s.by.get(e.port); if (e && q && !has(q.i.cfg, 'ip dhcp snooping trust')) d.snoop = [...B.filter(x => !(x.mac === m.mac && x.vlan === v)), { mac: m.mac, ip: m.yi, vlan: v, port: q.i.name, t: this.net.s.t }] }
     }
+    // RA Guard: Router Advertisement smie prísť iba z portu smerom k routeru
+    if (f.ip6?.icmp?.type === 134 && has(p.i.cfg, 'ipv6 nd raguard')) { if (this.slow(d.id + p.i.name + 'ra', 10_000)) this.net.log(d, `%SISF-4-PAK_DROP: Message dropped A=${f.ip6.src.toUpperCase().match(/.{4}/g)!.join(':')} G=- V=${v} I=${shortIf(p.i.name)} P=NDP::RA Reason=Message unauthorized on port`); return false }
+    // IP Source Guard: na porte prejde iba adresa, ktorú tam pridelil DHCP server
+    if (f.ip && !m && has(p.i.cfg, 'ip verify source') && !B.some(x => x.ip === f.ip!.src && x.vlan === v && x.port === p.i.name)) return false
     if (f.arp && daiVlans(d).has(v) && !has(p.i.cfg, 'ip arp inspection trust') && f.arp.sip) { const a = f.arp; if (!B.some(x => x.mac === a.smac && x.ip === a.sip && x.vlan === v && x.port === p.i.name)) { if (this.slow(d.id + p.i.name + 'dai', 3000)) this.net.log(d, `%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op === 1 ? 'Req' : 'Res'}) on ${shortIf(p.i.name)}, vlan ${v}.([${macDot(a.smac)}/${ipText(a.sip)}/${macDot(a.tmac)}/${ipText(a.tip)}])`); return false } }
     return true
   }

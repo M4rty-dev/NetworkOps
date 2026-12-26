@@ -32,18 +32,32 @@ Engine môže naraz meniť iba jeden agent, preto idú úlohy okolo `src/engine/
 | E06 | Moduly 9 až 17: výklad, úlohy, incidenty, záverečný test | E01 až E05 | hotová |
 | E08 | SSH, Telnet, heslá a používatelia | E01 | hotová |
 | E09 | Firemný vzhľad a jednoduchšie rozloženie | | hotová |
-| E10 | Moduly 1 až 8: výklad, úlohy a záverečný test | | PR |
-| E07 | Osnova NetAcad v8 a podrobné pokrytie cieľov | | voľná |
+| E10 | Moduly 1 až 8: výklad, úlohy a záverečný test | | hotová |
+| E07 | Osnova NetAcad v8 a podrobné pokrytie cieľov | | PR |
 
 ## Etapa 3
 
 | Id | Úloha | Súbory | Stav |
 |---|---|---|---|
-| F01 | VLAN, trunky, DTP, inter-VLAN routing, L3 switch | `src/engine/l2.ts`, `ios2.ts` | PR |
-| F02 | STP, Rapid PVST+, EtherChannel, ochrany portov | `src/engine/l2.ts` | PR |
-| F03 | DHCP relay, DHCPv6, HSRP | `services.ts`, `dhcp6.ts`, `fhrp.ts` | PR |
-| F04 | WLAN: AP, WLC, RADIUS, webová správa | `wlan.ts`, `wifi.ts`, `gui.ts`, `src/ui/web.tsx` | PR |
-| F05 | CCNA 2, moduly 1 až 16: výklad, úlohy, incidenty, príkazy, testy | `src/content` | PR |
+| F01 | VLAN, trunky, DTP, inter-VLAN routing, L3 switch | `src/engine/l2.ts`, `ios2.ts` | hotová |
+| F02 | STP, Rapid PVST+, EtherChannel, ochrany portov | `src/engine/l2.ts` | hotová |
+| F03 | DHCP relay, DHCPv6, HSRP | `services.ts`, `dhcp6.ts`, `fhrp.ts` | hotová |
+| F04 | WLAN: AP, WLC, RADIUS, webová správa | `wlan.ts`, `wifi.ts`, `gui.ts`, `src/ui/web.tsx` | hotová |
+| F05 | CCNA 2, moduly 1 až 16: výklad, úlohy, incidenty, príkazy, testy | `src/content` | hotová |
+
+## Etapa 4
+
+| Id | Úloha | Súbory | Stav |
+|---|---|---|---|
+| G01 | OSPFv2, OSPFv3, ECMP, VRF | `src/engine/ospf.ts`, `net.ts`, `v6.ts` | PR |
+| G02 | ACL, NAT a PAT | `acl.ts`, `nat.ts` | PR |
+| G03 | GRE, IPsec, QoS | `vpn.ts`, `qos.ts` | PR |
+| G04 | NTP, Syslog, SNMP, TFTP, SCP, AAA | `mgmt.ts`, `aaa.ts`, `files.ts` | PR |
+| G05 | RESTCONF, Ansible, kontajnery, virtuálne stroje, firewall | `rest.ts`, `auto.ts`, `host.ts`, `tools2.ts` | PR |
+| G06 | Doplnenie etáp 1 až 3: L3 EtherChannel, VRRP, track, PoE, storm control, RA Guard, IP Source Guard, macOS | `l2.ts`, `fhrp.ts`, `ios3.ts`, `mac.ts` | PR |
+| G07 | Podnikové siete a incidenty s viacerými poruchami | `topologies3.ts`, `incidents4.ts` | PR |
+| G08 | CCNA 3, moduly 1 až 14: výklad, úlohy, príkazy, testy | `lessons3.ts`, `labs3.ts`, `labnets.ts`, `commands3.ts` | PR |
+| G09 | Rozhranie pre telefóny | `src/ui/mobile.ts`, `phoneterm.tsx`, `workspace.tsx`, `style.css` | PR |
 
 ## Nálezy
 

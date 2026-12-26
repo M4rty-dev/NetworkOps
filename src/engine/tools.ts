@@ -2,7 +2,9 @@ import { pad, type Gen, type Shell, type Step } from './cli'
 import { macColon, str } from './ip'
 import { isLL, str6 } from './ip6'
 import { text, type Net } from './net'
+import { aaaOn, verify } from './aaa'
 import { hash, vty, type Answer } from './services'
+import { curlRest } from './tools2'
 import type { Fail, Sock } from './tcp'
 import type { Addr, Device, DhcpMsg, Ip6, RecType } from './types'
 
@@ -32,7 +34,7 @@ export function* hop(net: Net, d: Device, src: Addr, dst: Addr, ttl: number, dp:
 }
 
 // ---- TCP nástroje ----
-function* connect(net: Net, d: Device, dst: Addr, port: number, onData?: (t: string) => void, max = 130_000): G<{ s: Sock } | { fail: Fail }> {
+export function* connect(net: Net, d: Device, dst: Addr, port: number, onData?: (t: string) => void, max = 130_000): G<{ s: Sock } | { fail: Fail }> {
   let r: { s: Sock } | { fail: Fail } | null = null; const s = net.tcp.open(d, dst, port, { open: s => { r = { s } }, data: (_, t) => onData?.(t), fail: w => { r = { fail: w } }, close: () => {} }); try { yield { sim: () => r !== null, max } } finally { if (!r && s) net.tcp.abort(s) } return r ?? { fail: 'timeout' }
 }
 export function* nc(net: Net, d: Device, a: string[]): Gen {
@@ -41,8 +43,9 @@ export function* nc(net: Net, d: Device, a: string[]): Gen {
   const r = yield* connect(net, d, n.a, +port, undefined, w), name = ({ 22: 'ssh', 23: 'telnet', 53: 'domain', 80: 'http', 443: 'https', 5201: '*' } as Record<string, string>)[port] ?? '*'; if ('s' in r) { yield `Connection to ${host} (${text(n.a)}) ${port} port [tcp/${name}] succeeded!\n`; net.tcp.close(r.s) } else yield `nc: connect to ${host} (${text(n.a)}) port ${port} (tcp) ${r.fail === 'refused' ? 'failed: Connection refused' : r.fail === 'unreachable' ? 'failed: No route to host' : 'timed out: Operation now in progress'}\n`
 }
 export function* curl(net: Net, d: Device, a: string[]): Gen {
+  if (a.some(x => /^['"]?https:/.test(x))) { yield* curlRest(net, d, a); return }
   const o = a.filter(x => x.startsWith('-')), url = a.find(x => !x.startsWith('-')); if (!url) { yield "curl: try 'curl --help' for more information\n"; return } if (o.some(x => !['-I', '-v', '-4', '-6', '-s'].includes(x))) { yield `curl: simulátor podporuje iba -I, -v, -4 a -6\n`; return }
-  const m = /^(?:(https?):\/\/)?(\[[^\]]+\]|[^/:]+)(?::(\d+))?(\/.*)?$/.exec(url); if (!m) { yield `curl: (3) URL rejected: Malformed input to a URL function\n`; return } if (m[1] === 'https') { yield 'curl: simulátor nepodporuje HTTPS, použi http://\n'; return }
+  const m = /^(?:(https?):\/\/)?(\[[^\]]+\]|[^/:]+)(?::(\d+))?(\/.*)?$/.exec(url); if (!m) { yield `curl: (3) URL rejected: Malformed input to a URL function\n`; return } 
   const host = m[2].replace(/^\[|\]$/g, ''), port = +(m[3] ?? 80), v = o.includes('-v'), n = yield* named(net, d, host, o.includes('-4') ? 4 : o.includes('-6') ? 6 : undefined); if ('err' in n) { yield `curl: (6) Could not resolve host: ${host}\n`; return } if (v) yield `*   Trying ${text(n.a)}:${port}...\n`
   let got = ''; const t0 = net.s.t, r = yield* connect(net, d, n.a, port, t => { got += t }); if (!('s' in r)) { yield r.fail === 'refused' ? `curl: (7) Failed to connect to ${host} port ${port} after ${Math.round(net.s.t - t0)} ms: Couldn't connect to server\n` : r.fail === 'unreachable' ? `curl: (7) Failed to connect to ${host} port ${port}: No route to host\n` : `curl: (28) Failed to connect to ${host} port ${port} after ${Math.round(net.s.t - t0)} ms: Connection timed out\n`; return }
   if (v) yield `* Connected to ${host} (${text(n.a)}) port ${port}\n> ${o.includes('-I') ? 'HEAD' : 'GET'} ${m[4] ?? '/'} HTTP/1.1\n> Host: ${host}\n>\n`; net.tcp.send(r.s, `${o.includes('-I') ? 'HEAD' : 'GET'} ${m[4] ?? '/'} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: curl/8.5.0\r\n\r\n`); yield* wait(() => got.includes('\r\n\r\n') || null, 20_000)
@@ -61,10 +64,10 @@ export function* ssh(net: Net, d: Device, a: string[], me: string, mk: (id: stri
   const far = net.s.devs.find(x => typeof n.a === 'number' ? net.own(x, n.a) : net.v6.own(x, n.a)); try {
     if (!far) return; const ios = far.kind !== 'linux'; if (how === 'telnet') yield `Connected to ${host}.\nEscape character is '^]'.\n`; const b = far.misc.find(x => x.startsWith('banner motd ')); if (b) yield b.slice(12).replace(/^\^?(.)(.*)\1$/, '$2') + '\n'
     const local = !ios || vty(far).includes('login local'), users = far.misc.filter(x => x.startsWith('username ')).map(x => x.split(' ')), pw = vty(far).find(x => x.startsWith('password '))?.split(' ').at(-1); let ok = ios && how === 'telnet' && vty(far).includes('no login'); if (how === 'telnet') yield '\n\nUser Access Verification\n\n'
-    if (ios && how === 'telnet' && !ok && !local && !pw) { yield 'Password required, but none set\n[Connection to host closed by foreign host]\n'; return }
-    for (let k = 0; k < 3 && !ok; k++) { const name = how === 'telnet' && local ? yield { ask: 'Username: ' } : u; const p = yield { ask: how === 'ssh' ? ios ? 'Password: ' : `${name}@${host}'s password: ` : 'Password: ', hide: true }; ok = !ios ? !!p : local ? users.some(x => x[1] === name && x.at(-1) === hash(p)) : how === 'telnet' && (pw === hash(p) || pw === p || pw === '<hidden>'); if (!ok) yield how === 'ssh' ? 'Permission denied, please try again.\n' : local ? '% Login invalid\n\n' : '% Bad passwords\n' }
+    let priv = 1; if (ios && how === 'telnet' && !ok && !local && !pw && !aaaOn(far)) { yield 'Password required, but none set\n[Connection to host closed by foreign host]\n'; return }
+    for (let k = 0; k < 3 && !ok; k++) { const name = how === 'telnet' && (local || aaaOn(far)) ? yield { ask: 'Username: ' } : u; const p = yield { ask: how === 'ssh' ? ios ? 'Password: ' : `${name}@${host}'s password: ` : 'Password: ', hide: true }; if (ios && (local || aaaOn(far))) { const v = yield* verify(net, far, name, p); ok = v.ok; priv = v.priv } else ok = !ios ? !!p : local ? users.some(x => x[1] === name && x.at(-1) === hash(p)) : how === 'telnet' && (pw === hash(p) || pw === p || pw === '<hidden>'); if (!ok) yield how === 'ssh' ? 'Permission denied, please try again.\n' : local ? '% Login invalid\n\n' : '% Bad passwords\n' }
     if (!ok) { yield how === 'ssh' ? `${u}@${host}: Permission denied (publickey,password).\n` : '% Bad secrets\n'; return }
-    const sh = mk(far.id) as Shell & { closed?: boolean }; if (!ios) yield sh.banner; for (;;) { if (sh.closed || !far.on || r.s.c.st !== 'ESTAB') { yield `Connection to ${host} closed.\n`; return } const l = yield { ask: sh.prompt(), sh }; const t = l.trim(); if (t === 'exit' && (!ios || /[>#]$/.test(sh.prompt()) && !/\(config/.test(sh.prompt()))) { yield `Connection to ${host} closed${ios ? ' by remote host' : ''}.\n`; return } yield* sh.run(l) }
+    const sh = mk(far.id) as Shell & { closed?: boolean; mode?: string }; if (priv >= 15) sh.mode = 'priv'; if (!ios) yield sh.banner; for (;;) { if (sh.closed || !far.on || r.s.c.st !== 'ESTAB') { yield `Connection to ${host} closed.\n`; return } const l = yield { ask: sh.prompt(), sh }; const t = l.trim(); if (t === 'exit' && (!ios || /[>#]$/.test(sh.prompt()) && !/\(config/.test(sh.prompt()))) { yield `Connection to ${host} closed${ios ? ' by remote host' : ''}.\n`; return } yield* sh.run(l) }
   } finally { if (net.s.devs.includes(d)) net.tcp.close(r.s) }
 }
 
@@ -101,4 +104,10 @@ export function* nsupdate(d: Device, a: string[], sudo: boolean): Gen {
     const add = /^update add /.test(l), del = /^update del(ete)? /.test(l), n = nm(w[2] ?? ''); if ((!add && !del) || !own.some(o => n === o || n.endsWith('.' + o))) { yield add || del ? 'update failed: NOTZONE\n' : 'incorrect section name: ' + w[0] + '\nPríkazy: update add MENO TTL TYP HODNOTA, update delete MENO [TYP], show, send, quit\n'; continue }
     if (del) { const t = w[3]?.toUpperCase(); z = z.filter(r => !(r.name === n && (!t || r.type === t))); continue } const k = w.findIndex((x, i) => i > 2 && TYPES.includes(x.toUpperCase() as 'A')), t = w[k]?.toUpperCase() as RecType, v = w.slice(k + 1).join(' '); if (k < 0 || !/^\d+$/.test(w[3]) || !v || ((t === 'A' || t === 'AAAA') && (/:/.test(v) !== (t === 'AAAA') || !/^[0-9a-f:.]+$/i.test(v)))) { yield 'syntax error\n'; continue } z.push({ name: n, type: t, value: t === 'A' || t === 'AAAA' ? v.toLowerCase() : nm(v) })
   }
+}
+
+/** Prenos súboru cez SSH (SCP alebo SFTP) na Linux server: prihlásenie, potom čítanie alebo zápis v domovskom priečinku */
+export function* scpFile(net: Net, d: Device, to: number, u: string, pw: string, f: string, data?: string): G<{ data: string } | { err: string }> {
+  const r = yield* connect(net, d, to, 22, undefined, 30_000); if (!('s' in r)) return { err: r.fail === 'refused' ? 'Connection refused' : r.fail === 'unreachable' ? 'No route to host' : 'Timed out' }
+  const far = net.s.devs.find(x => net.own(x, to)); try { if (!far || far.kind !== 'linux') return { err: 'Undefined error' }; yield { sim: () => false, max: 300 }; if (!u || !pw) return { err: 'Permission denied' }; const F = (far.files ??= {}), p = f.startsWith('/') ? f : '~/' + f; if (data !== undefined) { F[p] = data; return { data } } return F[p] === undefined ? { err: 'No such file or directory' } : { data: F[p] } } finally { net.tcp.close(r.s) }
 }
