@@ -91,6 +91,8 @@ export class Ospf {
       if (c.type === 'BROADCAST') { if (x.st === 'WAIT') { if (m.bdr === id || (m.dr === id && !m.bdr)) this.elect(d, v, c) } else if (fresh || chg) this.elect(d, v, c) }
       this.adj(d, v, c, n); return
     }
+    // DBD od suseda, ktorý nás už pozná, znamená obojsmernú komunikáciu (RFC 2328, 10.6)
+    if (n?.st === 'INIT' && m.ty === 'dbd') { n.st = '2WAY'; if (c.type === 'BROADCAST' && x.st !== 'WAIT') this.elect(d, v, c); this.adj(d, v, c, n) }
     if (!n || n.st === 'INIT' || n.st === '2WAY') return
     if (m.ty === 'dbd') {
       if (m.mtu! > i.mtu) return // sused má väčšie MTU, DBD sa zahodí a susedstvo zostane v ExStart

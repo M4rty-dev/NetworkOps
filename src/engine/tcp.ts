@@ -19,7 +19,7 @@ export class Tcp {
   }
   private out(d: Device, src: Addr, dst: Addr, g: Seg) { this.net.sendTo(d, src, dst, { tcp: g }, 20 + g.len) }
   /** Retransmission: keď potvrdenie nepríde, segment sa pošle znova po 1, 2 a 4 sekundách. */
-  private timer(s: Sock) { const k = ++s.tok; this.net.at(1000 * 2 ** s.tries, () => { if (s.tok !== k || !s.un) return; if (++s.tries > (s.c.st === 'SYN-SENT' ? 2 : 4)) { this.drop(s); s.h.fail?.('timeout'); return } s.retr++; this.out(s.d, s.c.la, s.c.ra, s.un); this.timer(s) }) }
+  private timer(s: Sock) { const k = ++s.tok; this.net.at(1000 * 2 ** s.tries, () => { if (s.tok !== k || !s.un) return; if (++s.tries > (4)) { this.drop(s); s.h.fail?.('timeout'); return } s.retr++; this.out(s.d, s.c.la, s.c.ra, s.un); this.timer(s) }) }
   private drop(s: Sock) { s.tok++; s.un = null; this.s.delete(key(s.d.id, s.c.la, s.c.lp, s.c.ra, s.c.rp)); s.d.conns = s.d.conns.filter(c => c !== s.c) }
   private make(d: Device, c: Conn, h: Handler): Sock { const s: Sock = { d, c, snd: Math.floor(this.net.rnd() * 4294967296) >>> 0, rcv: 0, q: [], un: null, tries: 0, tok: 0, h, rtt: 0, at: 0, retr: 0 }; this.s.set(key(d.id, c.la, c.lp, c.ra, c.rp), s); d.conns.push(c); return s }
 
@@ -45,5 +45,5 @@ export class Tcp {
   reset(d: Device, port?: number) { for (const s of [...this.s.values()]) if (s.d === d && (port === undefined || s.c.lp === port)) this.abort(s) }
 
   /** Skúška portu bez výpisu */
-  probe(d: Device, dst: Addr, port: number, wait = 8000): Fail | 'ok' { let r: Fail | 'ok' | null = null; const s = this.open(d, dst, port, { open: () => { r = 'ok' }, fail: w => { r = w } }); this.net.until(() => r !== null, wait); if (s && this.s.has(key(d.id, s.c.la, s.c.lp, s.c.ra, s.c.rp))) this.abort(s); return r ?? 'timeout' }
+  probe(d: Device, dst: Addr, port: number, wait = 16_000): Fail | 'ok' { let r: Fail | 'ok' | null = null; const s = this.open(d, dst, port, { open: () => { r = 'ok' }, fail: w => { r = w } }); this.net.until(() => r !== null, wait); if (s && this.s.has(key(d.id, s.c.la, s.c.lp, s.c.ra, s.c.rp))) this.abort(s); return r ?? 'timeout' }
 }
