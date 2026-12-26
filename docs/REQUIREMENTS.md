@@ -22,7 +22,7 @@ Operations Center, Incident Management, Network Topology, Device Inventory, Term
 
 - ticket s číslom, prioritou P1 až P4, oddelením, príznakmi a dopadom, bez prezradenia príčiny
 - náhodné adresy, názvy, porty a topológie, vždy riešiteľné dostupnými príkazmi
-- režimy: Training, Guided, Independent, Assessment, neskôr Career a Sandbox
+- režimy: Training, Guided, Independent, Assessment, Career a Sandbox
 - výber podľa zvládnutých modulov a samostatných vedomostí
 
 ## Hodnotenie

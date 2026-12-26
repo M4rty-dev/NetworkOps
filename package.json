@@ -1,7 +1,7 @@
 {
   "name": "networkops",
   "productName": "NetworkOps",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "network troubleshooting simulator for ccna study",
   "author": "M4rty-dev",
   "private": true,
@@ -10,7 +10,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "dev": "vite",
+    "build": "vite build",
+    "build:single": "vite build --mode single",
+    "e2e": "playwright test",
+    "desktop": "vite build && electron .",
+    "dist": "vite build && electron-builder"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^6.0.0",
@@ -36,5 +42,40 @@
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "io.github.m4rtydev.networkops",
+    "productName": "NetworkOps",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "desktop/**",
+      "build/icon.png",
+      "!node_modules/**"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Education",
+      "icon": "build/icon.png",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "NetworkOps-Setup-${version}.${ext}"
+    },
+    "publish": null
+  },
+  "desktopName": "networkops.desktop"
 }

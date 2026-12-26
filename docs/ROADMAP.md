@@ -2,8 +2,9 @@
 
 | Etapa | Obsah | Stav |
 |---|---|---|
-| 1 | engine, IOS a Linux terminál, rozhranie, 20 incidentov, hodnotenie, ukladanie, desktop | rozpracovaná |
-| 2 | IPv6 a NDP, DHCP, DNS, TCP, Windows terminál, plný sandbox, adaptívne učenie | nezačatá |
+| 1 | engine, IOS a Linux terminál, rozhranie, prvé incidenty, hodnotenie, ukladanie, desktop, Packet Analyzer, sandbox, adaptívny výber | hotová |
+| 2 | IPv6 a NDP, TCP, DHCP, DNS, SSH, Windows terminál, subnetting, moduly 9 až 17 | hotová |
+| 2b | výklad, úlohy a testy k modulom 1 až 8, osnova NetAcad v8 | nezačatá |
 | 3 | VLAN, trunking, inter-VLAN routing, STP, EtherChannel, WLAN | nezačatá |
 | 4 | ACL, NAT a PAT, OSPF, FHRP, L2 bezpečnosť, monitoring, automatizácia, veľké topológie | nezačatá |
 
